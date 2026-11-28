@@ -114,6 +114,7 @@ export function StagesTab({
               rrStageId={rrStage?.id}
               isRRFormat
               rrStandings={rrStandings}
+              rrMatches={rrMatches}
             />
           </div>
         </div>

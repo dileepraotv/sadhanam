@@ -14,6 +14,8 @@ import { validateGameScore, formatValidationErrors } from '@/lib/scoring/engine'
 import { SPORT_RULES, FORMAT_CONFIGS } from '@/lib/scoring/types'
 import { toast } from '@/components/ui/toaster'
 import { sportUi, sportEmoji, SPORT_CONFIG, type SportUiClasses } from '@/components/shared/SportBadge'
+import { GroupStandingsTable } from '@/components/admin/stages/GroupStandingsTable'
+import type { GroupStandings } from '@/lib/roundrobin/types'
 
 interface BracketViewProps {
   tournament:    { id: string; name: string; sport_type?: SportType }
@@ -22,9 +24,24 @@ interface BracketViewProps {
   isPending?:     boolean   // shows loading overlay while bracket is generating
   matchBasePath?: string   // override match href base, e.g. /admin/championships/cid/events/eid/match
   onMatchClick?: (match: Match) => void
+  /**
+   * Optional Stage 1 (round robin) context — only passed for multi_rr_to_knockout
+   * events. When present, the "All Groups" view shows the full event picture:
+   * final group standings + fixtures FOLLOWED BY the knockout bracket, instead
+   * of just the knockout bracket alone. Without this, "All Groups" was a
+   * misleading label — it only ever showed knockout rounds, never the groups.
+   */
+  rrStandings?:   GroupStandings[]
+  rrMatches?:     Match[]
+  rrAdvanceCount?: number
+  rrAllowBestThird?: boolean
+  rrBestThirdCount?: number
 }
 
-export function BracketView({ tournament, matches, isAdmin, isPending, matchBasePath, onMatchClick }: BracketViewProps) {
+export function BracketView({
+  tournament, matches, isAdmin, isPending, matchBasePath, onMatchClick,
+  rrStandings, rrMatches, rrAdvanceCount = 2, rrAllowBestThird = false, rrBestThirdCount = 0,
+}: BracketViewProps) {
   const sport: SportType = (['badminton', 'carrom', 'chess'] as SportType[]).includes(tournament.sport_type as SportType)
     ? (tournament.sport_type as SportType) : 'table_tennis'
   const isInlineScoreSport = sport === 'table_tennis' || sport === 'badminton'
@@ -138,6 +155,26 @@ export function BracketView({ tournament, matches, isAdmin, isPending, matchBase
       {/* ── Content ── */}
       {displayRound === -1 ? (
         <>
+          {!!rrStandings?.length && (
+            <div className="flex flex-col gap-4 pb-6 mb-2 border-b-2 border-dashed border-border/60">
+              <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+                <span>👥</span> Group Stage
+              </h3>
+              <GroupStandingsTable
+                standings={rrStandings}
+                allMatches={rrMatches ?? []}
+                matchBase={matchBasePath ?? ''}
+                isAdmin={isAdmin}
+                advanceCount={rrAdvanceCount}
+                allowBestThird={rrAllowBestThird}
+                bestThirdCount={rrBestThirdCount}
+                sport={sport}
+              />
+              <h3 className="text-sm font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2 mt-2">
+                <span>🏆</span> Knockout Bracket
+              </h3>
+            </div>
+          )}
           <FullBracket rounds={bracketRounds} isAdmin={isAdmin} onMatchClick={onMatchClick} ui={ui} />
           {bronzeRound && (
             <div className="flex flex-col gap-2 pt-2 max-w-xs">

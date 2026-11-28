@@ -279,6 +279,29 @@ export async function generateKnockoutStage(
 
   if (koStageErr || !koStage) return { error: koStageErr?.message ?? 'Failed to create KO stage' }
 
+  // Audit: record the full qualifier breakdown, including the cross-group
+  // "best third" comparison stats, so that if a qualification result ever
+  // looks wrong later (e.g. "how did X qualify over Y"), it can be answered
+  // directly from this log instead of having to reverse-engineer it from
+  // match/game rows after the fact.
+  const thirdPlaceCandidates = groupStandings
+    .map(({ group, standings }) => standings.find(s => s.rank === rrCfg.advanceCount + 1))
+    .filter((s): s is NonNullable<typeof s> => !!s)
+    .map(s => ({
+      name: s.playerName, wins: s.wins, losses: s.losses,
+      gameDifference: s.gameDifference, pointsDifference: s.pointsDifference,
+    }))
+  await supabase.from('audit_log').insert({
+    actor_id: user.id, action: 'generate_knockout', table_name: 'stages', record_id: koStage.id,
+    new_data: {
+      tournamentId, rrStageId, force,
+      qualifiers: qualifiers.map(q => ({
+        name: q.name, groupName: q.groupName, rrRank: q.rrRank, koSeed: q.koSeed, isBestThird: q.isBestThird,
+      })),
+      thirdPlaceCandidates,
+    },
+  })
+
   // Build Player[] for the bracket engine (using koSeed as seed)
   const qualifyingPlayers: Player[] = qualifiers.map(q => {
     const full = (players ?? []).find(p => p.id === q.playerId)
@@ -501,6 +524,11 @@ export async function replaceKnockoutPlayer(
   const col = match.player1_id === oldPlayerId ? 'player1_id' : 'player2_id'
   const { error } = await supabase.from('matches').update({ [col]: newPlayerId }).eq('id', matchId)
   if (error) return { error: error.message }
+
+  await supabase.from('audit_log').insert({
+    actor_id: user.id, action: 'replace_knockout_player', table_name: 'matches', record_id: matchId,
+    new_data: { tournamentId, oldPlayerId, newPlayerId, slot: col },
+  })
 
   await revalidateTournamentPaths(supabase, tournamentId)
   return {}

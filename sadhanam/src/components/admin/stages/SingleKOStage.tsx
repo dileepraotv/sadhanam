@@ -33,9 +33,11 @@ interface Props {
   isRRFormat?: boolean
   /** RR group standings — used to order "Replace Player" candidates by group finish */
   rrStandings?: GroupStandings[]
+  /** RR group fixtures — shown alongside standings in the "All Groups" bracket view */
+  rrMatches?:   Match[]
 }
 
-export function SingleKOStage({ tournament, players, matches, matchBase, rrStageId, isRRFormat, rrStandings = [] }: Props) {
+export function SingleKOStage({ tournament, players, matches, matchBase, rrStageId, isRRFormat, rrStandings = [], rrMatches = [] }: Props) {
   const [isPending, startTransition] = useTransition()
   const { setLoading }               = useLoading()
   const [showReset, setShowReset]    = useState(false)
@@ -47,6 +49,13 @@ export function SingleKOStage({ tournament, players, matches, matchBase, rrStage
   const liveCount    = matches.filter(m => m.status === 'live').length
   const doneCount    = matches.filter(m => m.status === 'complete').length
   const realMatches  = matches.filter(m => m.status !== 'bye')
+
+  // Derived from rrStandings (each PlayerStanding.advances already reflects
+  // the real advanceCount used when standings were computed) — this
+  // component doesn't receive the raw RRStageConfig, only the computed
+  // standings, so we recover advanceCount from them instead of threading
+  // another prop through every caller.
+  const rrAdvanceCount = rrStandings[0]?.standings.filter(s => s.advances).length || 2
 
   // For RR+KO: show unique players in the KO bracket, not total tournament players
   const bracketPlayerCount = isRRFormat && isGenerated
@@ -241,7 +250,16 @@ export function SingleKOStage({ tournament, players, matches, matchBase, rrStage
 
       {/* Bracket view */}
       {isGenerated ? (
-        <BracketView tournament={tournament} matches={matches} isAdmin isPending={isPending} matchBasePath={matchBase} />
+        <BracketView
+          tournament={tournament}
+          matches={matches}
+          isAdmin
+          isPending={isPending}
+          matchBasePath={matchBase}
+          rrStandings={rrStandings}
+          rrMatches={rrMatches}
+          rrAdvanceCount={rrAdvanceCount}
+        />
       ) : (
         <EmptyBracket canGenerate={canGenerate} onGenerate={canGenerate ? handleFirstGenerate : undefined} isPending={isPending} />
       )}

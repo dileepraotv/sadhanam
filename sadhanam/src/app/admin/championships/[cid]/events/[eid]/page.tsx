@@ -258,6 +258,11 @@ export default async function AdminEventPage({ params, searchParams }: PageProps
                       matches={koMatches}
                       isAdmin
                       matchBasePath={matchBase}
+                      rrStandings={rrStandings}
+                      rrMatches={rrMatches}
+                      rrAdvanceCount={(rrStage?.config as RRStageConfig | undefined)?.advanceCount ?? 2}
+                      rrAllowBestThird={(rrStage?.config as RRStageConfig | undefined)?.allowBestThird ?? false}
+                      rrBestThirdCount={(rrStage?.config as RRStageConfig | undefined)?.bestThirdCount ?? 0}
                     />
                   ) : (
                     <div className="flex flex-col items-center justify-center py-16 text-center gap-3">

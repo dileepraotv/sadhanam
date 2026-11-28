@@ -276,6 +276,11 @@ export async function resetStage(
     status:                   'setup',
   }).eq('id', tournamentId)
 
+  await supabase.from('audit_log').insert({
+    actor_id: user.id, action: 'reset_stage', table_name: 'stages', record_id: stageId,
+    new_data: { tournamentId, matchesDeleted: matchIds?.length ?? 0, gamesDeleted, groupsReset: groups?.length ?? 0 },
+  })
+
   await revalidateTournamentPaths(supabase, tournamentId)
 
   const log: StageResetLog = {
@@ -394,6 +399,11 @@ export async function closeStage1(
   await supabase.from('stages').update({ status: 'complete' }).eq('id', stageId)
   await supabase.from('tournaments').update({ stage1_complete: true }).eq('id', tournamentId)
 
+  await supabase.from('audit_log').insert({
+    actor_id: user.id, action: 'close_stage1', table_name: 'stages', record_id: stageId,
+    new_data: { tournamentId, forced: false },
+  })
+
   await revalidateTournamentPaths(supabase, tournamentId)
   return {}
 }
@@ -503,6 +513,11 @@ export async function resetKOStage(
     // Do NOT change stage1_complete or bracket_generated for the RR portion
   }).eq('id', tournamentId)
 
+  await supabase.from('audit_log').insert({
+    actor_id: user.id, action: 'reset_ko_stage', table_name: 'stages', record_id: koStageId,
+    new_data: { tournamentId, matchesDeleted: stats.matchCount, gamesDeleted: stats.gameCount },
+  })
+
   await revalidateTournamentPaths(supabase, tournamentId)
 
   const log: StageResetLog = {
@@ -543,6 +558,11 @@ export async function forceCloseStage1(
 
   await supabase.from('stages').update({ status: 'complete' }).eq('id', stageId)
   await supabase.from('tournaments').update({ stage1_complete: true }).eq('id', tournamentId)
+
+  await supabase.from('audit_log').insert({
+    actor_id: user.id, action: 'close_stage1', table_name: 'stages', record_id: stageId,
+    new_data: { tournamentId, forced: true, skippedMatches: skipped ?? 0 },
+  })
 
   await revalidateTournamentPaths(supabase, tournamentId)
   return { skippedMatches: skipped ?? 0 }
