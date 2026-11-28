@@ -270,6 +270,12 @@ export async function generateFixtures(
       status:         f.isBye ? 'bye' : 'pending',
       match_kind:     'round_robin',
       round_name:     `Match ${f.matchNumber}`,
+      // Was previously omitted — match.match_format defaulted to null, which
+      // falls back to the TOURNAMENT's top-level format (e.g. 'bo5') on the
+      // scoring page, silently ignoring whatever Best-of-N the admin picked
+      // in the Stage 1 config panel (RRConfigPanel). Write it explicitly so
+      // each generated match honours the stage's chosen match format.
+      match_format:   matchFormat,
     }
   })
 
