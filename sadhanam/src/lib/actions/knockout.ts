@@ -242,14 +242,23 @@ export async function generateKnockoutStage(
 
   qualifiers = await avoidSameGroupClashes(qualifiers)
 
-  // Bulk-upsert KO seeds — replaces N×serial updates with a single round-trip
+  // Write KO seeds onto the existing player rows.
+  // NOTE: this MUST be a plain UPDATE, not .upsert(). Supabase's upsert()
+  // always compiles to `INSERT ... ON CONFLICT (id) DO UPDATE`, and Postgres
+  // validates NOT NULL constraints (tournament_id, name — neither supplied
+  // here) against the INSERT's value list *before* it even considers the
+  // conflict target. That upsert was failing with a not-null violation on
+  // every single call, silently (the error was never checked), so every
+  // qualifying player's seed silently stayed at its old/null value — it
+  // never actually reflected the real knockout seeding shown elsewhere.
   if (qualifiers.length > 0) {
-    await supabase
-      .from('players')
-      .upsert(
-        qualifiers.map(q => ({ id: q.playerId, seed: q.koSeed })),
-        { onConflict: 'id', ignoreDuplicates: false },
-      )
+    const seedResults = await Promise.all(
+      qualifiers.map(q =>
+        supabase.from('players').update({ seed: q.koSeed }).eq('id', q.playerId),
+      ),
+    )
+    const seedErr = seedResults.find(r => r.error)?.error
+    if (seedErr) console.error('[generateKnockoutStage] failed to write KO seeds:', seedErr.message)
   }
 
   // Create Stage 2 row
