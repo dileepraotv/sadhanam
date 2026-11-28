@@ -151,9 +151,16 @@ export async function createRRStage(input: {
   // NOTE: format_type is intentionally NOT touched here — it was already set
   // correctly by setFormatType() when the user chose their tournament format.
   // Overwriting it here would clobber single_round_robin → multi_rr_to_knockout.
+  //
+  // `format` (the Best-of-N match format), however, SHOULD be kept in sync.
+  // Event cards (AdminEventsGrid/PublicEventsGrid), the event header, and
+  // match format labels everywhere read tournament.format, not the stage's
+  // own config.matchFormat — without this, the admin's Stage 1 "Best of 3"
+  // selection would be invisible everywhere except inside the stage panel.
   await supabase.from('tournaments').update({
     rr_groups:        input.numberOfGroups,
     rr_advance_count: input.advanceCount,
+    format:           input.matchFormat,
   }).eq('id', input.tournamentId)
 
   await revalidateTournamentPaths(supabase, input.tournamentId)
@@ -188,6 +195,13 @@ export async function updateStageConfig(input: {
     .eq('id', input.stageId)
 
   if (error) return { error: error.message }
+
+  // Keep tournament.format in sync with the RR stage's matchFormat — see the
+  // matching comment in createRRStage() for why this matters for display.
+  const newFormat = (input.config as RRStageConfig).matchFormat
+  if (newFormat) {
+    await supabase.from('tournaments').update({ format: newFormat }).eq('id', input.tournamentId)
+  }
 
   await revalidateTournamentPaths(supabase, input.tournamentId)
   return {}
