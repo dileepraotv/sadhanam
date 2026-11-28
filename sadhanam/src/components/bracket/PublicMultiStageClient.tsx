@@ -144,11 +144,6 @@ export function PublicMultiStageClient({
             tournament={tournament}
             matches={koMatches}
             isAdmin={false}
-            rrStandings={standings}
-            rrMatches={rrMatches}
-            rrAdvanceCount={advanceCount}
-            rrAllowBestThird={allowBestThird}
-            rrBestThirdCount={bestThirdCount}
           />
         </div>
       )}

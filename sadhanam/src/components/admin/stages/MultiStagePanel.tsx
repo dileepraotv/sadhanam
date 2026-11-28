@@ -543,11 +543,6 @@ export function MultiStagePanel({
               matches={koMatches}
               isAdmin
               matchBasePath={matchBase}
-              rrStandings={rrStandings}
-              rrMatches={rrMatches}
-              rrAdvanceCount={cfg?.advanceCount ?? 2}
-              rrAllowBestThird={cfg?.allowBestThird ?? false}
-              rrBestThirdCount={cfg?.bestThirdCount ?? 0}
             />
           </div>
         )}
