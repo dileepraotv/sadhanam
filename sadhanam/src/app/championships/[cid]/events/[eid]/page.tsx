@@ -13,6 +13,7 @@ import { PublicTeamGroupKOView }     from '@/components/public/PublicTeamGroupKO
 import type { Tournament, Match, Player, Stage, RRStageConfig } from '@/lib/types'
 import type { RRGroup } from '@/lib/roundrobin/types'
 import { LiveBadge }   from '@/components/shared/LiveBadge'
+import { ShareLinkButton } from '@/components/shared/ShareLinkButton'
 import { Badge }       from '@/components/ui/index'
 import { Calendar, MapPin, Trophy, Layers, Users, Swords, RotateCcw, GitBranch, Shield, ExternalLink } from 'lucide-react'
 import { formatDate, formatFormatLabel } from '@/lib/utils'
@@ -207,15 +208,22 @@ export default async function PublicEventPage({ params }: PageProps) {
             >
               {tournament.status.charAt(0).toUpperCase() + tournament.status.slice(1)}
             </Badge>
-            {user && (
-              <Link
-                href={adminHref}
-                className="ml-auto flex items-center gap-1 text-xs font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 transition-colors"
-              >
-                <ExternalLink className="h-3 w-3" />
-                Manage event
-              </Link>
-            )}
+            <div className="ml-auto flex items-center gap-3">
+              <ShareLinkButton
+                path={`/championships/${params.cid}/events/${params.eid}`}
+                shareTitle={ev.name}
+                size="sm"
+              />
+              {user && (
+                <Link
+                  href={adminHref}
+                  className="flex items-center gap-1 text-xs font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400 dark:hover:text-orange-300 transition-colors"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Manage event
+                </Link>
+              )}
+            </div>
           </div>
         </div>
       </div>

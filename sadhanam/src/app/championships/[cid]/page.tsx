@@ -5,6 +5,7 @@ import { Header }   from '@/components/shared/Header'
 import { ChampionshipRefresher } from '@/components/shared/ChampionshipRefresher'
 import { Breadcrumb } from '@/components/shared/Breadcrumb'
 import { LiveBadge } from '@/components/shared/LiveBadge'
+import { ShareLinkButton } from '@/components/shared/ShareLinkButton'
 import { PublicEventsGrid } from '@/components/public/PublicEventsGrid'
 import type { Championship, Tournament } from '@/lib/types'
 import { playerDisplayName } from '@/lib/utils'
@@ -113,9 +114,12 @@ export default async function PublicChampionshipPage({ params }: PageProps) {
             <div className="mb-3"><LiveBadge label={`${totalLive} Match${totalLive > 1 ? 'es' : ''} Live`} /></div>
           )}
 
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-foreground tracking-wide mb-2 pt-1">
-            {championship.name}
-          </h1>
+          <div className="flex items-start justify-between gap-3 mb-2 pt-1">
+            <h1 className="font-display text-3xl sm:text-4xl font-bold text-foreground tracking-wide">
+              {championship.name}
+            </h1>
+            <ShareLinkButton path={`/championships/${params.cid}`} shareTitle={championship.name} />
+          </div>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-sm text-muted-foreground mb-3">
             {dateStr && <span className="flex items-center gap-1.5"><Calendar className="h-4 w-4" />{dateStr}</span>}
