@@ -354,6 +354,8 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui, groupStandings, advanc
     const next: Connector[] = []
 
     // Group → Round 1 funnel lines — only for players who actually advanced.
+    // Anchored to each box's vertical CENTER (both ends) so the line reads
+    // as a clean "flow" between boxes rather than pointing at a specific row.
     for (const { players } of groupRosters) {
       for (const p of players) {
         const slotInfo = firstRoundSlotByPlayer.get(p.playerId)
@@ -366,12 +368,14 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui, groupStandings, advanc
         const x1 = sr.right - containerRect.left
         const y1 = sr.top + sr.height / 2 - containerRect.top
         const x2 = dr.left - containerRect.left
-        const rowFrac = slotInfo.slot === 2 ? 0.75 : 0.25
-        const y2 = dr.top + dr.height * rowFrac - containerRect.top
+        const y2 = dr.top + dr.height / 2 - containerRect.top
         next.push({ x1, y1, x2, y2, live: false, dashed: true })
       }
     }
 
+    // Round → Round connector lines — also anchored to each box's vertical
+    // center (both ends), consistent with the group-funnel lines above, so
+    // every connector in the bracket "flows" symmetrically box-to-box.
     for (const m of allMatches) {
       if (!m.next_match_id) continue
       const sourceEl = cardRefs.current.get(m.id)
@@ -382,24 +386,9 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui, groupStandings, advanc
       const dr = destEl.getBoundingClientRect()
 
       const x1 = sr.right - containerRect.left
-      // Leave from the exact row of the player who is actually advancing
-      // (winner_id — set for both 'complete' and auto-advanced 'bye'
-      // matches), not the card's overall vertical center. Without this the
-      // line visually detaches from the winner's name whenever a card's two
-      // rows aren't perfectly symmetric around its center (e.g. a BYE row),
-      // which is what made the elbows look crooked/unaligned. Fall back to
-      // the card center only while the match is still undecided.
-      const srcRowFrac = m.winner_id != null
-        ? (m.winner_id === m.player1_id ? 0.25 : 0.75)
-        : 0.5
-      const y1 = sr.top + sr.height * srcRowFrac - containerRect.top
+      const y1 = sr.top + sr.height / 2 - containerRect.top
       const x2 = dr.left - containerRect.left
-      // Land on the exact player row the winner slots into (top row for
-      // next_slot 1, bottom row for next_slot 2) instead of the card's
-      // overall center — this is what makes the destination touch-point
-      // symmetric with the OTHER feeder line for that same match.
-      const rowFrac = m.next_slot === 2 ? 0.75 : 0.25
-      const y2 = dr.top + dr.height * rowFrac - containerRect.top
+      const y2 = dr.top + dr.height / 2 - containerRect.top
 
       next.push({ x1, y1, x2, y2, live: m.status === 'live' })
     }
@@ -443,10 +432,10 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui, groupStandings, advanc
                 d={`M ${c.x1} ${c.y1} H ${midX} V ${c.y2} H ${c.x2}`}
                 fill="none"
                 stroke={c.live ? ui.hex : 'currentColor'}
-                strokeWidth={c.live ? 2 : 1}
+                strokeWidth={c.live ? 2 : 1.5}
                 strokeDasharray={c.dashed ? '4 3' : undefined}
-                className={c.live ? undefined : 'text-border'}
-                opacity={c.live ? 0.9 : c.dashed ? 0.45 : 0.6}
+                className={c.live ? undefined : 'text-muted-foreground'}
+                opacity={c.live ? 0.9 : c.dashed ? 0.45 : 0.55}
               />
             )
           })}
