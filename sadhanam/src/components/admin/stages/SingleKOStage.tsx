@@ -50,6 +50,13 @@ export function SingleKOStage({ tournament, players, matches, matchBase, rrStage
   const doneCount    = matches.filter(m => m.status === 'complete').length
   const realMatches  = matches.filter(m => m.status !== 'bye')
 
+  // Derived from rrStandings (each PlayerStanding.advances already reflects
+  // the real advanceCount used when standings were computed) — this
+  // component doesn't receive the raw RRStageConfig, only the computed
+  // standings, so we recover advanceCount from them instead of threading
+  // another prop through every caller.
+  const rrAdvanceCount = rrStandings[0]?.standings.filter(s => s.advances).length || 2
+
   // For RR+KO: show unique players in the KO bracket, not total tournament players
   const bracketPlayerCount = isRRFormat && isGenerated
     ? new Set(realMatches.flatMap(m => [m.player1_id, m.player2_id]).filter(Boolean)).size
@@ -243,7 +250,15 @@ export function SingleKOStage({ tournament, players, matches, matchBase, rrStage
 
       {/* Bracket view */}
       {isGenerated ? (
-        <BracketView tournament={tournament} matches={matches} isAdmin isPending={isPending} matchBasePath={matchBase} />
+        <BracketView
+          tournament={tournament}
+          matches={matches}
+          isAdmin
+          isPending={isPending}
+          matchBasePath={matchBase}
+          rrStandings={rrStandings}
+          rrAdvanceCount={rrAdvanceCount}
+        />
       ) : (
         <EmptyBracket canGenerate={canGenerate} onGenerate={canGenerate ? handleFirstGenerate : undefined} isPending={isPending} />
       )}

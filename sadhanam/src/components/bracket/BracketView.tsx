@@ -14,6 +14,7 @@ import { validateGameScore, formatValidationErrors } from '@/lib/scoring/engine'
 import { SPORT_RULES, FORMAT_CONFIGS } from '@/lib/scoring/types'
 import { toast } from '@/components/ui/toaster'
 import { sportUi, sportEmoji, SPORT_CONFIG, type SportUiClasses } from '@/components/shared/SportBadge'
+import type { GroupStandings, PlayerStanding, RRGroup } from '@/lib/roundrobin/types'
 
 interface BracketViewProps {
   tournament:    { id: string; name: string; sport_type?: SportType }
@@ -22,9 +23,20 @@ interface BracketViewProps {
   isPending?:     boolean   // shows loading overlay while bracket is generating
   matchBasePath?: string   // override match href base, e.g. /admin/championships/cid/events/eid/match
   onMatchClick?: (match: Match) => void
+  /**
+   * Optional Stage 1 (round robin) context — only passed for multi_rr_to_knockout
+   * events. When present, the "All Groups" view prepends a "Groups" column to
+   * the bracket showing each group's qualifiers funneling into their exact
+   * Round 1 slot, on top of the existing knockout bracket (unchanged).
+   */
+  rrStandings?:    GroupStandings[]
+  rrAdvanceCount?: number
 }
 
-export function BracketView({ tournament, matches, isAdmin, isPending, matchBasePath, onMatchClick }: BracketViewProps) {
+export function BracketView({
+  tournament, matches, isAdmin, isPending, matchBasePath, onMatchClick,
+  rrStandings, rrAdvanceCount = 2,
+}: BracketViewProps) {
   const sport: SportType = (['badminton', 'carrom', 'chess'] as SportType[]).includes(tournament.sport_type as SportType)
     ? (tournament.sport_type as SportType) : 'table_tennis'
   const isInlineScoreSport = sport === 'table_tennis' || sport === 'badminton'
@@ -138,7 +150,14 @@ export function BracketView({ tournament, matches, isAdmin, isPending, matchBase
       {/* ── Content ── */}
       {displayRound === -1 ? (
         <>
-          <FullBracket rounds={bracketRounds} isAdmin={isAdmin} onMatchClick={onMatchClick} ui={ui} />
+          <FullBracket
+            rounds={bracketRounds}
+            isAdmin={isAdmin}
+            onMatchClick={onMatchClick}
+            ui={ui}
+            groupStandings={rrStandings}
+            advanceCount={rrAdvanceCount}
+          />
           {bronzeRound && (
             <div className="flex flex-col gap-2 pt-2 max-w-xs">
               <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
@@ -263,16 +282,32 @@ function computeColumnLayout(rounds: RoundGroup[]): Map<string, number> {
 // lines. Measuring real DOM positions after layout and connecting by the
 // match's actual `next_match_id` / `next_slot` (never by index) guarantees
 // every line touches the correct box, at the correct row, pixel-perfectly.
-interface Connector { x1: number; y1: number; x2: number; y2: number; live: boolean }
+interface Connector { x1: number; y1: number; x2: number; y2: number; live: boolean; dashed?: boolean }
 
-function FullBracket({ rounds, isAdmin, onMatchClick, ui }: {
-  rounds:        RoundGroup[]
-  isAdmin?:      boolean
-  onMatchClick?: (match: Match) => void
-  ui:            SportUiClasses
+// Group-funnel card sizing — the "Groups" column prepended to Round 1, showing
+// each group's qualifiers in rank order with a line to their specific R1 slot.
+const GROUP_CARD_W = 180
+const GROUP_ROW_H  = 32
+
+function FullBracket({ rounds, isAdmin, onMatchClick, ui, groupStandings, advanceCount = 2 }: {
+  rounds:          RoundGroup[]
+  isAdmin?:        boolean
+  onMatchClick?:   (match: Match) => void
+  ui:              SportUiClasses
+  /**
+   * Stage 1 (round robin) group standings. When present, a "Groups" column
+   * is prepended before Round 1 showing each group's qualifiers (in rank
+   * order) with a connector line to the exact Round 1 match/slot they feed
+   * into — giving the full "groups funnel into knockout" picture in one
+   * unified bracket diagram, not just the knockout tree on its own.
+   */
+  groupStandings?: GroupStandings[]
+  /** Used only to badge rank <= advanceCount vs. best-third qualifiers. */
+  advanceCount?:   number
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const cardRefs      = useRef<Map<string, HTMLDivElement>>(new Map())
+  const groupRowRefs  = useRef<Map<string, HTMLDivElement>>(new Map())
   const [connectors, setConnectors] = useState<Connector[]>([])
   const [svgSize, setSvgSize] = useState({ width: 0, height: 0 })
 
@@ -284,11 +319,58 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui }: {
     return max
   }, [columnLayout])
 
+  // Map each Round-1 slot (player → their exact match + top/bottom row) so a
+  // group qualifier's row can connect straight to where they actually land,
+  // not just to "Round 1" in the abstract.
+  const firstRoundSlotByPlayer = useMemo(() => {
+    const map = new Map<string, { matchId: string; slot: 1 | 2 }>()
+    const r1 = rounds[0]
+    if (!r1) return map
+    for (const m of r1.matches) {
+      if (m.player1_id) map.set(m.player1_id, { matchId: m.id, slot: 1 })
+      if (m.player2_id) map.set(m.player2_id, { matchId: m.id, slot: 2 })
+    }
+    return map
+  }, [rounds])
+
+  // Each group's qualifiers, filtered to only players who actually appear in
+  // Round 1 (covers both straight top-N qualifiers AND cross-group "best
+  // third" qualifiers — no need to re-derive qualification rules here).
+  const groupQualifiers = useMemo(() => {
+    if (!groupStandings?.length) return []
+    return groupStandings
+      .map(({ group, standings }) => ({
+        group,
+        qualifiers: standings
+          .filter(s => firstRoundSlotByPlayer.has(s.playerId))
+          .sort((a, b) => a.rank - b.rank),
+      }))
+      .filter(g => g.qualifiers.length > 0)
+  }, [groupStandings, firstRoundSlotByPlayer])
+
   const measure = useCallback(() => {
     const container = containerRef.current
     if (!container) return
     const containerRect = container.getBoundingClientRect()
     const next: Connector[] = []
+
+    // Group → Round 1 funnel lines
+    for (const { qualifiers } of groupQualifiers) {
+      for (const q of qualifiers) {
+        const slotInfo = firstRoundSlotByPlayer.get(q.playerId)
+        const sourceEl = groupRowRefs.current.get(q.playerId)
+        const destEl   = slotInfo ? cardRefs.current.get(slotInfo.matchId) : undefined
+        if (!slotInfo || !sourceEl || !destEl) continue
+        const sr = sourceEl.getBoundingClientRect()
+        const dr = destEl.getBoundingClientRect()
+        const x1 = sr.right - containerRect.left
+        const y1 = sr.top + sr.height / 2 - containerRect.top
+        const x2 = dr.left - containerRect.left
+        const rowFrac = slotInfo.slot === 2 ? 0.75 : 0.25
+        const y2 = dr.top + dr.height * rowFrac - containerRect.top
+        next.push({ x1, y1, x2, y2, live: false, dashed: true })
+      }
+    }
 
     for (const m of allMatches) {
       if (!m.next_match_id) continue
@@ -324,7 +406,7 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui }: {
 
     setConnectors(next)
     setSvgSize({ width: container.scrollWidth, height: container.scrollHeight })
-  }, [allMatches])
+  }, [allMatches, groupQualifiers, firstRoundSlotByPlayer])
 
   useLayoutEffect(() => {
     measure()
@@ -362,12 +444,34 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui }: {
                 fill="none"
                 stroke={c.live ? ui.hex : 'currentColor'}
                 strokeWidth={c.live ? 2 : 1}
+                strokeDasharray={c.dashed ? '4 3' : undefined}
                 className={c.live ? undefined : 'text-border'}
-                opacity={c.live ? 0.9 : 0.6}
+                opacity={c.live ? 0.9 : c.dashed ? 0.45 : 0.6}
               />
             )
           })}
         </svg>
+
+        {/* Groups column — source of the funnel, prepended before Round 1 */}
+        {groupQualifiers.length > 0 && (
+          <div className="flex flex-col" style={{ width: GROUP_CARD_W + CONN_W + COL_PAD }}>
+            <div className="text-center py-2 px-3 mb-1">
+              <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Groups</span>
+            </div>
+            <div className="flex flex-col gap-3" style={{ paddingRight: CONN_W + COL_PAD }}>
+              {groupQualifiers.map(({ group, qualifiers }) => (
+                <GroupFunnelCard
+                  key={group.id}
+                  group={group}
+                  qualifiers={qualifiers}
+                  advanceCount={advanceCount}
+                  ui={ui}
+                  rowRefs={groupRowRefs}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         {rounds.map((round, roundIdx) => {
           const isLast     = roundIdx === rounds.length - 1
@@ -424,6 +528,49 @@ function FullBracket({ rounds, isAdmin, onMatchClick, ui }: {
           )
         })}
       </div>
+    </div>
+  )
+}
+
+// ── GroupFunnelCard — one group's qualifiers, in rank order, each row a
+//    connector source landing on its exact Round 1 match slot ────────────────
+function GroupFunnelCard({ group, qualifiers, advanceCount, ui, rowRefs }: {
+  group:        RRGroup
+  qualifiers:   PlayerStanding[]
+  advanceCount: number
+  ui:           SportUiClasses
+  rowRefs:      React.MutableRefObject<Map<string, HTMLDivElement>>
+}) {
+  return (
+    <div className={cn('rounded-lg border-[1.5px] overflow-hidden bg-card', ui.borderLight)} style={{ width: GROUP_CARD_W }}>
+      <div className={cn('px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-center truncate', ui.bgFaint, ui.text)}>
+        {group.name}
+      </div>
+      {qualifiers.map(q => {
+        const isBestThird = q.rank > advanceCount
+        return (
+          <div
+            key={q.playerId}
+            ref={el => {
+              if (el) rowRefs.current.set(q.playerId, el)
+              else rowRefs.current.delete(q.playerId)
+            }}
+            className="flex items-center gap-1.5 px-2.5 border-t border-border/30"
+            style={{ minHeight: GROUP_ROW_H }}
+            title={isBestThird ? `Best-3rd qualifier (rank ${q.rank} in ${group.name})` : `Rank ${q.rank} in ${group.name}`}
+          >
+            <span className={cn(
+              'shrink-0 text-[10px] font-bold rounded-full h-4 min-w-4 px-1 flex items-center justify-center',
+              isBestThird ? 'bg-amber-400 text-white' : cn(ui.bgSolid, 'text-white'),
+            )}>
+              {q.rank}
+            </span>
+            <span className="flex-1 min-w-0 text-[12px] font-semibold text-foreground truncate">
+              {q.playerName}
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }
