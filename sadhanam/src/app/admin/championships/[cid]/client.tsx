@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import type { Championship } from '@/lib/types'
 import { toggleChampionshipPublish, deleteChampionship, deleteEvent } from '@/lib/actions/championships'
 import { toast } from '@/components/ui/toaster'
+import { ShareLinkButton } from '@/components/shared/ShareLinkButton'
 
 // ── ChampionshipAdminClient ───────────────────────────────────────────────────
 interface Props { championship: Championship }
@@ -62,6 +63,7 @@ export function ChampionshipAdminClient({ championship }: Props) {
                 <ExternalLink className="h-3.5 w-3.5" /> Public View
               </Link>
             </Button>
+            <ShareLinkButton path={`/championships/${championship.id}`} shareTitle={championship.name} />
           </>
         ) : (
           <Button variant="default" size="sm" onClick={() => handlePublish(true)} disabled={isPending}

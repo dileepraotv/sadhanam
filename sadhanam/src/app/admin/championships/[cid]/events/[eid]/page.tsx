@@ -20,6 +20,7 @@ import { TeamLeagueStage }    from '@/components/admin/stages/TeamLeagueStage'
 import { TeamGroupKOStage }   from '@/components/admin/stages/TeamGroupKOStage'
 import { LiveBadge }          from '@/components/shared/LiveBadge'
 import { EventHeaderActions } from './EventHeaderActions'
+import { ShareLinkButton }    from '@/components/shared/ShareLinkButton'
 import type { Tournament, Player, Match, Stage, RRStageConfig } from '@/lib/types'
 import { formatDate, matchFormatLabelForSport } from '@/lib/utils'
 import { Calendar, MapPin, ExternalLink, Layers } from 'lucide-react'
@@ -127,11 +128,14 @@ export default async function AdminEventPage({ params, searchParams }: PageProps
         user={user}
         right={
           showPublicLink ? (
-            <Button asChild variant="outline" size="sm" className="hidden sm:flex">
-              <Link href={publicHref} target="_blank">
-                <ExternalLink className="h-3.5 w-3.5" /> Public View
-              </Link>
-            </Button>
+            <div className="hidden sm:flex items-center gap-2">
+              <Button asChild variant="outline" size="sm">
+                <Link href={publicHref} target="_blank">
+                  <ExternalLink className="h-3.5 w-3.5" /> Public View
+                </Link>
+              </Button>
+              <ShareLinkButton path={publicHref} shareTitle={tournament.name} />
+            </div>
           ) : null
         }
       />
@@ -187,11 +191,14 @@ export default async function AdminEventPage({ params, searchParams }: PageProps
                 eventName={tournament.name}
               />
               {showPublicLink && (
-                <Button asChild variant="outline" size="sm" className="sm:hidden">
-                  <Link href={publicHref} target="_blank">
-                    <ExternalLink className="h-3.5 w-3.5" /> Public View
-                  </Link>
-                </Button>
+                <>
+                  <Button asChild variant="outline" size="sm" className="sm:hidden">
+                    <Link href={publicHref} target="_blank">
+                      <ExternalLink className="h-3.5 w-3.5" /> Public View
+                    </Link>
+                  </Button>
+                  <ShareLinkButton path={publicHref} shareTitle={tournament.name} className="sm:hidden" />
+                </>
               )}
             </div>
           </div>
