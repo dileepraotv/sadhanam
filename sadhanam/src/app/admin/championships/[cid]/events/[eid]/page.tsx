@@ -88,7 +88,19 @@ export default async function AdminEventPage({ params, searchParams }: PageProps
   const koMatches      = matches.filter(m => m.match_kind === 'knockout' || !m.match_kind)
   const matchBase      = `/admin/championships/${params.cid}/events/${params.eid}/match`
   const publicHref     = `/championships/${params.cid}/events/${params.eid}`
-  const showPublicLink = tournament.bracket_generated || tournament.stage2_bracket_generated
+  // The public event page itself has no bracket_generated/stage2_bracket_generated
+  // gate — it renders fine as soon as the event has started. This flag only
+  // controls whether the "Public View"/"Copy Link" buttons show up in the
+  // admin UI, so it must also cover round-robin-based formats (single_round_robin,
+  // multi_rr_to_knockout, pure_round_robin, team formats, …) where Stage 1 is
+  // generated and playable well before any knockout bracket exists.
+  // tournament.status flips from 'setup' to 'active' the moment Stage 1 (or
+  // the only bracket, for simpler formats) is generated, so it's the one flag
+  // that's reliably set across every format — use it as the umbrella check.
+  const showPublicLink = tournament.bracket_generated
+    || tournament.stage2_bracket_generated
+    || tournament.status === 'active'
+    || tournament.status === 'complete'
 
   // Tab routing
   const validTabs =
