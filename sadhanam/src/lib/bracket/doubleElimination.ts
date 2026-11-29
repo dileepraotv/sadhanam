@@ -239,6 +239,20 @@ export function generateDoubleEliminationBracket(
     const isLBFinal = r === lbRounds - 1
 
     for (let m = 0; m < count; m++) {
+      // Round 0 (LB Round 1) is the only round that can be genuinely DEAD —
+      // every later round always has a guaranteed real WB loser feeding it
+      // (byes only ever occur in WB Round 1), so it always has at least one
+      // reachable slot. Round 0 pairs up WB R1 match (2m) and (2m+1); if
+      // BOTH of those were byes (no loser produced by either), this LB match
+      // can NEVER receive a single player and must not be created at all —
+      // otherwise it sits forever as an unplayable 'pending' match with two
+      // permanent TBD slots, and nothing downstream ever gets its "winner".
+      if (r === 0) {
+        const sibling1IsBye = wbMatches[2 * m]?.isBye ?? true
+        const sibling2IsBye = wbMatches[2 * m + 1]?.isBye ?? true
+        if (sibling1IsBye && sibling2IsBye) continue
+      }
+
       // Where does winner go?
       let nextMatchId: string | null
       let nextSlot: 1 | 2 | null
@@ -247,12 +261,25 @@ export function generateDoubleEliminationBracket(
         nextMatchId = gfIds[0]
         nextSlot    = 2   // LB champion always goes to slot 2 of GF
       } else {
-        // Next LB round
         const nextCount = lbMatchCounts[r + 1]
-        const nextIdx   = Math.floor(m / 2)
-        nextMatchId = lbIds[r + 1][Math.min(nextIdx, nextCount - 1)]
-        nextSlot    = nextCount === count ? ((m % 2 === 0) ? 1 : 2)
-                                         : (m % 2 === 0 ? 1 : 2)
+        if (nextCount === count) {
+          // MINOR round feeding the following MAJOR round at the SAME size:
+          // this is a 1:1 mapping (match m here → match m there), NOT a
+          // merge. The major round's WB-loser injection (built in the WB
+          // loop above) always claims slot (m%2===0 ? 1 : 2) of match m in
+          // that round — so the survivor of THIS minor-round match m must
+          // claim the OPPOSITE slot of the SAME match, or the two feeds
+          // collide on one slot while the other is left unreachable forever
+          // (this was the root cause of "LB shows TBD forever" bugs).
+          nextMatchId = lbIds[r + 1][m]
+          nextSlot    = (m % 2 === 0) ? 2 : 1
+        } else {
+          // MAJOR round feeding the following MINOR round at HALF the size:
+          // two survivors from this round genuinely merge into one match.
+          const nextIdx = Math.floor(m / 2)
+          nextMatchId = lbIds[r + 1][Math.min(nextIdx, nextCount - 1)]
+          nextSlot    = (m % 2 === 0) ? 1 : 2
+        }
       }
 
       const roundLabel = isLBFinal ? 'LB Final'

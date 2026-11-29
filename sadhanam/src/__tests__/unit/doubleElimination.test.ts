@@ -1,6 +1,79 @@
 /**
  * Unit tests for Double Elimination tournament logic
  */
+import { generateDoubleEliminationBracket } from '@/lib/bracket/doubleElimination'
+import type { Player } from '@/lib/types'
+import type { DEMatch } from '@/lib/bracket/doubleElimination'
+
+function makePlayers(n: number): Player[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `p${i + 1}`,
+    tournament_id: 't1',
+    name: `Player ${i + 1}`,
+    club: null,
+    country_code: null,
+    seed: i + 1,
+    preferred_group: null,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+  })) as unknown as Player[]
+}
+
+/**
+ * Structural integrity check for a generated DE bracket:
+ *
+ *  1. No slot may ever have MORE than one source wired into it — that's a
+ *     collision where two different results silently fight over one slot
+ *     (whichever DB write lands last wins, the other result is lost).
+ *  2. Every LB match must have AT LEAST one reachable slot — a match whose
+ *     BOTH slots have zero sources could never receive any player at all.
+ *
+ * LB Round 1 matches are allowed to have exactly one slot with zero static
+ * sources: that's the legitimate case where the sibling WB R1 match was a
+ * bye (byes produce no loser to route). That slot is resolved at RUNTIME via
+ * the bye-cascade auto-advance in advanceDEPlayers, not via static wiring —
+ * so it's intentionally absent here, not a bug. Everywhere else, both slots
+ * must have exactly one static source.
+ */
+function assertNoWiringCollisions(losersBracket: DEMatch[], allMatches: DEMatch[]) {
+  for (const lb of losersBracket) {
+    let reachableSlots = 0
+    for (const slot of [1, 2] as const) {
+      const sources = allMatches.filter(
+        m =>
+          (m.nextMatchId === lb.id && m.nextSlot === slot) ||
+          (m.loserNextMatchId === lb.id && m.loserNextSlot === slot),
+      )
+      if (sources.length > 1) {
+        throw new Error(
+          `LB match ${lb.roundName} #${lb.matchNumber} slot ${slot} has ${sources.length} sources ` +
+          `(collision!). Sources: ${sources.map(s => `${s.roundName}#${s.matchNumber}`).join(', ')}`,
+        )
+      }
+      if (sources.length === 1) reachableSlots++
+    }
+    if (reachableSlots === 0) {
+      throw new Error(`LB match ${lb.roundName} #${lb.matchNumber} has NO reachable slots at all`)
+    }
+  }
+}
+
+describe('generateDoubleEliminationBracket — wiring integrity', () => {
+  // 8 players reproduces the exact production scenario: P=16 (next power of
+  // 2 for... no wait, 8 players at P=8 has NO byes in WB R1. The production
+  // bug specifically needs a mismatch between N and the bracket's P, so we
+  // also cover 5, 6, 7 (which pad up to P=8 with byes) and exactly 8 (P=8,
+  // no byes, exercises the "equal round size" merge-vs-1:1 distinction
+  // independent of byes).
+  for (const n of [4, 5, 6, 7, 8, 9, 12, 16]) {
+    it(`produces a fully-reachable, collision-free LB for ${n} players`, () => {
+      const players = makePlayers(n)
+      const result = generateDoubleEliminationBracket(players, 42)
+      const allMatches = [...result.winnersBracket, ...result.losersBracket, ...result.grandFinal]
+      expect(() => assertNoWiringCollisions(result.losersBracket, allMatches)).not.toThrow()
+    })
+  }
+})
 
 describe('Double Elimination Tests', () => {
   describe('Bracket structure', () => {

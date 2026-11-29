@@ -131,6 +131,69 @@ export async function generateDEBracket(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// tryAutoCompleteLBBye
+//
+// A losers-bracket match can end up with exactly one slot ever reachable —
+// this happens whenever its "sibling" source was itself a WB bye (a bye
+// produces no loser, so it can never fill the match's other slot). Without
+// this check, that LB match sits forever as 'pending' with one real player
+// and one permanently-empty TBD slot, which is exactly the "LB shows TBD"
+// symptom.
+//
+// We detect this generically (works for any bracket size / bye pattern):
+// once a match has exactly one of its two player slots filled, check whether
+// ANY other match in the tournament still targets the empty slot (via either
+// next_match_id/next_slot — an LB-internal advance — or loser_next_match_id/
+// loser_next_slot — a WB-loser drop). If nothing does, that slot is
+// unreachable forever, so auto-complete the match as a bye for the lone
+// player and cascade the winner forward (which may itself trigger another
+// auto-complete one round later).
+// ─────────────────────────────────────────────────────────────────────────────
+async function tryAutoCompleteLBBye(
+  supabase: ReturnType<typeof createClient>,
+  matchId:  string | null,
+): Promise<void> {
+  if (!matchId) return
+
+  const { data: m } = await supabase
+    .from('matches')
+    .select('id, player1_id, player2_id, status, next_match_id, next_slot, bracket_side')
+    .eq('id', matchId)
+    .single()
+  if (!m || m.bracket_side !== 'losers' || m.status !== 'pending') return
+
+  const hasP1 = !!m.player1_id
+  const hasP2 = !!m.player2_id
+  if (hasP1 === hasP2) return   // real match (both filled) or nothing to do yet (both empty)
+
+  const missingSlot = hasP1 ? 2 : 1
+
+  const [byNextMatch, byLoserMatch] = await Promise.all([
+    supabase.from('matches').select('id', { count: 'exact', head: true })
+      .eq('next_match_id', matchId).eq('next_slot', missingSlot),
+    supabase.from('matches').select('id', { count: 'exact', head: true })
+      .eq('loser_next_match_id', matchId).eq('loser_next_slot', missingSlot),
+  ])
+  const stillReachable = (byNextMatch.count ?? 0) > 0 || (byLoserMatch.count ?? 0) > 0
+  if (stillReachable) return   // a feeder exists — just hasn't been decided yet
+
+  // No feeder can ever reach the empty slot — auto-complete as a walkover.
+  const winnerId = (hasP1 ? m.player1_id : m.player2_id) as string
+  await supabase.from('matches')
+    .update({ status: 'bye', winner_id: winnerId })
+    .eq('id', matchId)
+
+  if (m.next_match_id) {
+    const col = m.next_slot === 1 ? 'player1_id' : 'player2_id'
+    await supabase.from('matches')
+      .update({ [col]: winnerId })
+      .eq('id', m.next_match_id)
+    // The downstream match may now itself have become a forced bye.
+    await tryAutoCompleteLBBye(supabase, m.next_match_id)
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // advanceDEPlayers
 // Called after a DE match completes (triggered from scoring UI).
 // Routes the winner to next_match_id and loser to loser_next_match_id.
@@ -172,6 +235,16 @@ export async function advanceDEPlayers(
     await supabase.from('matches')
       .update({ [col]: loserId })
       .eq('id', match.loser_next_match_id)
+    // The LB match we just dropped the loser into might have its OTHER slot
+    // permanently unreachable (its sibling WB match was a bye) — resolve it
+    // immediately instead of leaving it stuck on a TBD opponent forever.
+    await tryAutoCompleteLBBye(supabase, match.loser_next_match_id)
+  }
+
+  // A plain LB winner advance can also surface a forced bye one round later
+  // (see tryAutoCompleteLBBye for why) — check the destination too.
+  if (match.bracket_side === 'losers' && match.next_match_id && winnerId) {
+    await tryAutoCompleteLBBye(supabase, match.next_match_id)
   }
 
   // Grand Final special case: if WB champion wins GF1, mark tournament complete
