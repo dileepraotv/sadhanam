@@ -51,7 +51,7 @@ async function loadMatchWithFormat(supabase: ReturnType<typeof createClient>, ma
       next_match_id, next_slot, started_at,
       match_kind, match_format, round_name,
       bracket_side, loser_next_match_id, loser_next_slot,
-      tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards )
+      tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards, stage1_complete )
     `)
     .eq('id', matchId)
     .single()
@@ -68,7 +68,7 @@ async function loadMatchWithFormat(supabase: ReturnType<typeof createClient>, ma
         next_match_id, next_slot, started_at,
         match_kind, round_name,
         bracket_side, loser_next_match_id, loser_next_slot,
-        tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards )
+        tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards, stage1_complete )
       `)
       .eq('id', matchId)
       .single()
@@ -87,6 +87,32 @@ function getSportType(match: { tournament: unknown }): SportType {
   const t = match.tournament as { sport_type?: SportType } | null
   const valid: SportType[] = ['table_tennis', 'badminton', 'carrom', 'chess']
   return valid.includes(t?.sport_type as SportType) ? (t!.sport_type as SportType) : 'table_tennis'
+}
+
+/**
+ * Stage-1 lock check — once an admin has closed Stage 1 (all round-robin
+ * matches confirmed complete and qualifiers/knockout bracket built from
+ * that exact standings snapshot), round-robin match scores must not be
+ * silently editable anymore. Without this, any admin editing/adding/
+ * deleting an RR game AFTER the stage closed would quietly change the
+ * "true" standings while the already-generated knockout bracket keeps
+ * referencing the OLD qualifiers — a data-integrity bug that's very hard
+ * to detect after the fact (this is exactly the kind of drift that made
+ * an earlier "how did X qualify over Y" question impossible to fully
+ * reconstruct). The fix is to require an explicit "Reset Stage 1" first,
+ * which clears stage1_complete and the knockout bracket together, instead
+ * of allowing quiet point-edits once the stage is supposed to be final.
+ */
+function rrStageLockError(match: {
+  match_kind?: string | null
+  tournament: unknown
+}): string | null {
+  if (match.match_kind !== 'round_robin') return null
+  const t = match.tournament as { stage1_complete?: boolean } | null
+  if (t?.stage1_complete) {
+    return 'Stage 1 is closed for this group. Reset the stage (Admin → Stage 1 → Reset) to correct a round-robin score.'
+  }
+  return null
 }
 
 /** Revalidate all paths affected by a match score change (Fix: covers championship event pages) */
@@ -191,6 +217,8 @@ export async function saveChessResult(
   const p2 = match.player2_id
   if (!p1 || !p2) return { success: false, error: 'Both players must be assigned before entering a result.' }
   if (match.status === 'complete') return { success: false, error: 'This match is already complete. Delete the result first to make a correction.' }
+  const lockErr0 = rrStageLockError(match)
+  if (lockErr0) return { success: false, error: lockErr0 }
 
   const isDraw = outcome === 'draw'
   const winnerId = isDraw ? null : outcome === 'player1_wins' ? p1 : p2
@@ -263,6 +291,8 @@ export async function saveCarromBoard(
     const isEdit = existingGames.some(g => g.game_number === boardNumber)
     if (!isEdit) return { success: false, error: 'This match is already complete. Delete a board first to make a correction.' }
   }
+  const lockErrCarrom = rrStageLockError(match)
+  if (lockErrCarrom) return { success: false, error: lockErrCarrom }
 
   const score1 = winner === 'player1' ? points : 0
   const score2 = winner === 'player2' ? points : 0
@@ -344,6 +374,9 @@ export async function saveGameScore(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+
+  const lockErr1 = rrStageLockError(match)
+  if (lockErr1) return { success: false, error: lockErr1 }
 
   // Use per-match format override if set, otherwise fall back to tournament default
   const tournamentFormat = (match.tournament as unknown as { format: MatchFormat }).format
@@ -525,6 +558,9 @@ export async function deleteGameScore(
     return { success: false, error: (e as Error).message }
   }
 
+  const lockErrDel = rrStageLockError(match)
+  if (lockErrDel) return { success: false, error: lockErrDel }
+
   const tournamentFmt      = (match.tournament as unknown as { format: MatchFormat }).format
   const format             = (match.match_format as MatchFormat | null) ?? tournamentFmt
   const player1Id          = match.player1_id
@@ -627,6 +663,9 @@ export async function deleteCarromBoard(
   const previouslyComplete = match.status === 'complete'
   const previousWinnerId   = match.winner_id
 
+  const lockErrDelCarrom = rrStageLockError(match)
+  if (lockErrDelCarrom) return { success: false, error: lockErrDelCarrom }
+
   const { error: delErr } = await supabase
     .from('games')
     .delete()
@@ -696,7 +735,7 @@ export async function setMatchLive(matchId: string): Promise<void> {
   // Include championship_id via join — avoids a second round-trip later
   const { data: match } = await supabase
     .from('matches')
-    .select('tournament_id, status, player1_id, player2_id, tournament:tournaments(championship_id)')
+    .select('tournament_id, status, player1_id, player2_id, match_kind, tournament:tournaments(championship_id, stage1_complete)')
     .eq('id', matchId)
     .single()
 
@@ -707,6 +746,8 @@ export async function setMatchLive(matchId: string): Promise<void> {
   if (!match.player1_id || !match.player2_id) {
     throw new Error('Both players must be assigned before starting a match.')
   }
+  const lockErrLive = rrStageLockError(match)
+  if (lockErrLive) throw new Error(lockErrLive)
 
   await supabase.from('matches').update({
     status:     'live',
@@ -734,12 +775,14 @@ export async function declareMatchWinner(
   // two follow-up round-trips later in the function.
   const { data: match } = await supabase
     .from('matches')
-    .select('tournament_id, player1_id, player2_id, status, next_match_id, next_slot, match_kind, round_name, bracket_side, loser_next_match_id, loser_next_slot, tournament:tournaments(championship_id)')
+    .select('tournament_id, player1_id, player2_id, status, next_match_id, next_slot, match_kind, round_name, bracket_side, loser_next_match_id, loser_next_slot, tournament:tournaments(championship_id, stage1_complete)')
     .eq('id', matchId)
     .single()
 
   if (!match) return { success: false, error: 'Match not found' }
   if (match.status === 'complete') return { success: false, error: 'Match is already complete.' }
+  const lockErrDeclare = rrStageLockError(match)
+  if (lockErrDeclare) return { success: false, error: lockErrDeclare }
   // Allow declaring winner for team submatches (player1_id/player2_id are null in DB)
   const isTeamSub = match.match_kind === 'team_submatch'
   if (!isTeamSub && winnerId !== match.player1_id && winnerId !== match.player2_id)
@@ -890,6 +933,9 @@ export async function bulkSaveGameScores(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+
+  const lockErrBulk = rrStageLockError(match)
+  if (lockErrBulk) return { success: false, error: lockErrBulk }
 
   const tournamentFormat = (match.tournament as unknown as { format: MatchFormat }).format
   const rawFormatBulk = (match as unknown as { match_format?: MatchFormat | null }).match_format ?? tournamentFormat

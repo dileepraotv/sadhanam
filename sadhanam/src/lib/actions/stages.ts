@@ -396,8 +396,23 @@ export async function closeStage1(
     }
   }
 
+  // ── Concurrency guard ──────────────────────────────────────────────────────
+  // Two admins can both pass the "all matches complete" check above and both
+  // try to close Stage 1 at once. Claim the close atomically so only one
+  // succeeds — the other is told it was already closed instead of silently
+  // re-running the close (and double-logging the audit trail).
+  const { data: claimed, error: claimErr } = await supabase
+    .from('tournaments')
+    .update({ stage1_complete: true })
+    .eq('id', tournamentId)
+    .eq('stage1_complete', false)
+    .select('id')
+  if (claimErr) return { error: claimErr.message }
+  if (!claimed || claimed.length === 0) {
+    return { error: 'Stage 1 was already closed by another admin. Refresh to see the latest state.' }
+  }
+
   await supabase.from('stages').update({ status: 'complete' }).eq('id', stageId)
-  await supabase.from('tournaments').update({ stage1_complete: true }).eq('id', tournamentId)
 
   await supabase.from('audit_log').insert({
     actor_id: user.id, action: 'close_stage1', table_name: 'stages', record_id: stageId,
@@ -556,8 +571,19 @@ export async function forceCloseStage1(
     .eq('match_kind', 'round_robin')
     .not('status', 'in', '(complete,bye)')
 
+  // ── Concurrency guard — see the matching comment in closeStage1() ───────────
+  const { data: claimed, error: claimErr } = await supabase
+    .from('tournaments')
+    .update({ stage1_complete: true })
+    .eq('id', tournamentId)
+    .eq('stage1_complete', false)
+    .select('id')
+  if (claimErr) return { error: claimErr.message }
+  if (!claimed || claimed.length === 0) {
+    return { error: 'Stage 1 was already closed by another admin. Refresh to see the latest state.' }
+  }
+
   await supabase.from('stages').update({ status: 'complete' }).eq('id', stageId)
-  await supabase.from('tournaments').update({ stage1_complete: true }).eq('id', tournamentId)
 
   await supabase.from('audit_log').insert({
     actor_id: user.id, action: 'close_stage1', table_name: 'stages', record_id: stageId,
