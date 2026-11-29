@@ -14,12 +14,52 @@
  */
 
 import { useState } from 'react'
-import { Trophy, Shield, GitBranch, Swords } from 'lucide-react'
+import { Trophy, Shield, GitBranch, Swords, Skull, ChevronDown } from 'lucide-react'
 import { cn, playerDisplayName } from '@/lib/utils'
-import type { Match, SportType } from '@/lib/types'
+import type { Match, Player, SportType } from '@/lib/types'
 import { MatchCard } from '@/components/bracket/MatchCard'
 import { SingleMatchInlineScorer } from '@/components/bracket/BracketView'
 import { sportUi } from '@/components/shared/SportBadge'
+
+interface EliminatedEntry {
+  player:      Player
+  round:       string
+  by:          Player | null
+  at:          string | null
+}
+
+/**
+ * A player is eliminated on their SECOND loss:
+ *   - every completed (non-bye) losers-bracket match's loser, OR
+ *   - the Grand Final loser:
+ *       - GF1 loser is eliminated ONLY if the WB champion (player1) won
+ *         outright (no reset needed) — if the LB champion won GF1 instead,
+ *         that's a bracket reset, not an elimination; the real elimination
+ *         happens whenever GF2 is decided.
+ *       - GF2 loser (if played) is always eliminated.
+ */
+function computeEliminated(losersBracket: Match[], gfMatches: Match[]): EliminatedEntry[] {
+  const out: EliminatedEntry[] = []
+
+  for (const m of losersBracket) {
+    if (m.status !== 'complete' || !m.winner_id) continue
+    const loser = m.player1_id === m.winner_id ? m.player2 : m.player1
+    if (loser) out.push({ player: loser, round: m.round_name ?? 'Losers Bracket', by: m.winner ?? null, at: m.completed_at })
+  }
+
+  const gf1 = gfMatches.find(m => m.bracket_side === 'grand_final' && m.round === 1)
+  const gf2 = gfMatches.find(m => m.bracket_side === 'grand_final' && m.round === 2)
+
+  if (gf1?.status === 'complete' && gf1.winner_id && gf1.winner_id === gf1.player1_id && gf1.player2) {
+    out.push({ player: gf1.player2, round: 'Grand Final', by: gf1.winner ?? null, at: gf1.completed_at })
+  }
+  if (gf2?.status === 'complete' && gf2.winner_id) {
+    const loser = gf2.player1_id === gf2.winner_id ? gf2.player2 : gf2.player1
+    if (loser) out.push({ player: loser, round: 'Grand Final (Reset)', by: gf2.winner ?? null, at: gf2.completed_at })
+  }
+
+  return out.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))
+}
 
 interface Props {
   tournament?:    { sport_type?: SportType }
@@ -52,6 +92,7 @@ export function DoubleEliminationView({
   onMatchClick,
 }: Props) {
   const [expandedMatchId, setExpandedMatchId] = useState<string | null>(null)
+  const [showEliminated, setShowEliminated] = useState(false)
   const sport: SportType = (['badminton', 'carrom', 'chess'] as SportType[]).includes(tournament?.sport_type as SportType)
     ? (tournament!.sport_type as SportType) : 'table_tennis'
   const ui = sportUi(sport)
@@ -112,6 +153,8 @@ export function DoubleEliminationView({
   const champion = gf2?.status === 'complete' ? gf2.winner
     : gf1?.status === 'complete' && !isResetNeeded ? gf1.winner
     : null
+
+  const eliminated = computeEliminated(lbMatches, gfMatches)
 
   const toggleExpand = (id: string) =>
     setExpandedMatchId(prev => prev === id ? null : id)
@@ -176,6 +219,34 @@ export function DoubleEliminationView({
             <p className="text-xs text-amber-600 dark:text-amber-400 font-bold uppercase tracking-wider">Champion</p>
             <p className="font-bold text-amber-800 dark:text-amber-200 text-base">{playerDisplayName(champion)}</p>
           </div>
+        </div>
+      )}
+
+      {/* Eliminated players — ready reference, collapsible */}
+      {eliminated.length > 0 && (
+        <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
+          <button
+            onClick={() => setShowEliminated(v => !v)}
+            className="w-full flex items-center justify-between gap-2 px-4 py-2.5 text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <Skull className="h-4 w-4" />
+              Eliminated ({eliminated.length})
+            </span>
+            <ChevronDown className={cn('h-4 w-4 transition-transform', showEliminated && 'rotate-180')} />
+          </button>
+          {showEliminated && (
+            <ul className="border-t border-border/60 divide-y divide-border/40">
+              {eliminated.map((e, i) => (
+                <li key={`${e.player.id}-${i}`} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
+                  <span className="font-medium text-foreground/90">{playerDisplayName(e.player)}</span>
+                  <span className="text-xs text-muted-foreground text-right">
+                    lost to {e.by ? playerDisplayName(e.by) : '—'} · {e.round}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
