@@ -384,10 +384,13 @@ export function computeCarromMatchState(
     if (cg.outcome === 'player1_wins') p1Boards++
     else if (cg.outcome === 'player2_wins') p2Boards++
 
-    const boardsPlayed = g.game_number
-    const reachedTarget = p1Points >= boardTarget || p2Points >= boardTarget
-    const capReached    = boardsPlayed >= maxBoards && p1Points !== p2Points
-    // Tied exactly at the board cap needs a sudden-death extra board — not decided yet.
+    const boardsPlayed  = g.game_number
+    const pointsDiffer  = p1Points !== p2Points
+    // A tie — whether it's a tie exactly AT the target (e.g. both hit 25 on
+    // the same board) or a tie at the board cap — is NOT a decision. Both
+    // cases require an extra sudden-death board before the match is over.
+    const reachedTarget = pointsDiffer && (p1Points >= boardTarget || p2Points >= boardTarget)
+    const capReached    = pointsDiffer && boardsPlayed >= maxBoards
     if (reachedTarget || capReached) decidingGame = g.game_number
   }
 
