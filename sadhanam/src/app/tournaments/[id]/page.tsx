@@ -1,6 +1,7 @@
 import { notFound }       from 'next/navigation'
 import { createClient }   from '@/lib/supabase/server'
 import { PublicTournamentClient } from './client'
+import { isRowNotFoundError } from '@/lib/utils'
 import type { Tournament, Match, Player, Stage } from '@/lib/types'
 import type { RRGroup } from '@/lib/roundrobin/types'
 
@@ -42,6 +43,16 @@ export default async function PublicTournamentPage({ params }: PageProps) {
       .eq('tournament_id', params.id)
       .order('seed', { ascending: true, nullsFirst: false }),
   ])
+
+  // Only treat a genuine zero-row result (PGRST116) as "not found" — any
+  // other error (statement timeout, dropped connection) is a transient
+  // failure and must NOT 404 a tournament that actually exists.
+  if (tournamentRes.error && !isRowNotFoundError(tournamentRes.error)) {
+    throw new Error(`Failed to load tournament: ${tournamentRes.error.message}`)
+  }
+  if (matchRes.error) throw new Error(`Failed to load matches: ${matchRes.error.message}`)
+  if (stageRes.error) throw new Error(`Failed to load stages: ${stageRes.error.message}`)
+  if (playerRes.error) throw new Error(`Failed to load players: ${playerRes.error.message}`)
 
   if (!tournamentRes.data) notFound()
 

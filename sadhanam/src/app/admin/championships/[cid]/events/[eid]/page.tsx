@@ -25,6 +25,7 @@ import type { Tournament, Player, Match, Stage, RRStageConfig } from '@/lib/type
 import { formatDate, matchFormatLabelForSport } from '@/lib/utils'
 import { Calendar, MapPin, ExternalLink, Layers } from 'lucide-react'
 import { loadAdminEventData } from '@/lib/actions/adminEventData'
+import { isRowNotFoundError } from '@/lib/utils'
 
 interface PageProps {
   params:       { cid: string; eid: string }
@@ -39,11 +40,20 @@ async function getData(cid: string, eid: string, userId: string) {
   const supabase = createClient()
   const champRes = await supabase.from('championships')
     .select('id, name, published').eq('id', cid).eq('created_by', userId).single()
+  // A real query failure (timeout, dropped connection) is NOT the same as
+  // "this championship doesn't exist" — only PGRST116 (zero rows) means
+  // that. Anything else should surface as an error, not a silent notFound().
+  if (champRes.error && !isRowNotFoundError(champRes.error)) {
+    throw new Error(`Failed to load championship: ${champRes.error.message}`)
+  }
   if (!champRes.data) return null
 
   // Verify tournament belongs to this championship
   const evCheck = await supabase.from('tournaments')
     .select('id').eq('id', eid).eq('championship_id', cid).single()
+  if (evCheck.error && !isRowNotFoundError(evCheck.error)) {
+    throw new Error(`Failed to load event: ${evCheck.error.message}`)
+  }
   if (!evCheck.data) return null
 
   const eventData = await loadAdminEventData(eid, userId, 'none')

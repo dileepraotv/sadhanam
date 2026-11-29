@@ -3,6 +3,22 @@ import { twMerge } from 'tailwind-merge'
 import type { MatchFormat, SportType, Tournament } from './types'
 import { SPORT_RULES } from './scoring/types'
 
+/**
+ * Distinguishes a genuine "no matching row" result from a real database/
+ * network failure on a Supabase `.single()`/`.maybeSingle()` query.
+ *
+ * `.single()` returns `{ data: null, error: { code: 'PGRST116', ... } }`
+ * when zero rows match — that's a normal, expected "not found" outcome.
+ * ANY OTHER error code (a statement timeout, a connection drop, a 500 from
+ * the PostgREST gateway, etc.) means the query genuinely failed and the
+ * caller should NOT treat it the same as "not found" — doing so silently
+ * turns a transient DB hiccup into a wrong 404 / redirect-to-home for a
+ * page that actually exists, which is confusing and looks like a bug.
+ */
+export function isRowNotFoundError(error: { code?: string } | null | undefined): boolean {
+  return error?.code === 'PGRST116'
+}
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }

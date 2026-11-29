@@ -16,7 +16,7 @@ import { LiveBadge }   from '@/components/shared/LiveBadge'
 import { ShareLinkButton } from '@/components/shared/ShareLinkButton'
 import { Badge }       from '@/components/ui/index'
 import { Calendar, MapPin, Trophy, Layers, Users, Swords, RotateCcw, GitBranch, Shield, ExternalLink } from 'lucide-react'
-import { formatDate, formatFormatLabel } from '@/lib/utils'
+import { formatDate, formatFormatLabel, isRowNotFoundError } from '@/lib/utils'
 
 interface PageProps { params: { cid: string; eid: string } }
 
@@ -35,30 +35,40 @@ export default async function PublicEventPage({ params }: PageProps) {
   // Check auth (no redirect — just used to show admin link)
   const { data: { user } } = await supabase.auth.getUser()
 
-  const { data: champ } = await supabase
+  const { data: champ, error: champError } = await supabase
     .from('championships')
     .select('id, name, published')
     .eq('id', params.cid)
     .eq('published', true)
     .single()
+  // Zero rows (PGRST116) genuinely means "not found / not published" — any
+  // other error is a transient DB failure and must not render a 404 for a
+  // championship that actually exists.
+  if (champError && !isRowNotFoundError(champError)) {
+    throw new Error(`Failed to load championship: ${champError.message}`)
+  }
   if (!champ) notFound()
 
-  const { data: ev } = await supabase
+  const { data: ev, error: evError } = await supabase
     .from('tournaments')
     .select('*')
     .eq('id', params.eid)
     .eq('championship_id', params.cid)
     .single()
+  if (evError && !isRowNotFoundError(evError)) {
+    throw new Error(`Failed to load event: ${evError.message}`)
+  }
   if (!ev) notFound()
 
   const tournament = ev as unknown as Tournament
 
   // Load all matches with match_id in games for PD computation
-  const { data: matches } = await supabase
+  const { data: matches, error: matchesError } = await supabase
     .from('matches')
     .select('*, player1:player1_id(id,name,seed,club,partner_name), player2:player2_id(id,name,seed,club,partner_name), winner:winner_id(id,name,seed,partner_name), games(id,match_id,game_number,score1,score2,winner_id)')
     .eq('tournament_id', params.eid)
     .order('round').order('match_number')
+  if (matchesError) throw new Error(`Failed to load matches: ${matchesError.message}`)
 
   const allMatches = (matches ?? []) as unknown as Match[]
   const liveCount  = allMatches.filter(m => m.status === 'live').length

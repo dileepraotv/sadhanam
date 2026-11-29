@@ -12,6 +12,7 @@
 
 import { createClient } from '@/lib/supabase/server'
 import { computeAllGroupStandings, groupProgress } from '@/lib/roundrobin/standings'
+import { isRowNotFoundError } from '@/lib/utils'
 import type { Tournament, Player, Match, Stage, RRStageConfig } from '@/lib/types'
 import type { RRGroup, GroupStandings } from '@/lib/roundrobin/types'
 
@@ -57,6 +58,20 @@ export async function loadAdminEventData(
       .select('*, rr_groups(id, stage_id, name, group_number, rr_group_members(player_id))')
       .eq('tournament_id', tournamentId).order('stage_number'),
   ])
+
+  // Distinguish "tournament genuinely doesn't exist / isn't owned by this
+  // user" (PGRST116 — zero rows, a normal outcome the caller should 404/
+  // redirect on) from a real query failure (a statement timeout, dropped
+  // connection, etc.). Silently treating the latter as "not found" used to
+  // kick admins back to the home page — or 404 a real tournament for
+  // viewers — on a brief DB hiccup with no explanation. Throwing here lets
+  // the nearest error.tsx boundary show a clear "Try again" instead.
+  if (tournamentRes.error && !isRowNotFoundError(tournamentRes.error)) {
+    throw new Error(`Failed to load tournament: ${tournamentRes.error.message}`)
+  }
+  if (playersRes.error)  throw new Error(`Failed to load players: ${playersRes.error.message}`)
+  if (matchesRes.error)  throw new Error(`Failed to load matches: ${matchesRes.error.message}`)
+  if (stagesRes.error)   throw new Error(`Failed to load stages: ${stagesRes.error.message}`)
 
   if (!tournamentRes.data) return null
 
