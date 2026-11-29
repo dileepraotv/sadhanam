@@ -14,6 +14,7 @@ import { validateGameScore, formatValidationErrors } from '@/lib/scoring/engine'
 import { SPORT_RULES, FORMAT_CONFIGS } from '@/lib/scoring/types'
 import { toast } from '@/components/ui/toaster'
 import { sportUi, sportEmoji, SPORT_CONFIG, type SportUiClasses } from '@/components/shared/SportBadge'
+import { GAME_CHIP_LOSS_CLS } from '@/components/shared/MatchUI'
 import type { GroupStandings, PlayerStanding, RRGroup } from '@/lib/roundrobin/types'
 
 interface BracketViewProps {
@@ -215,7 +216,7 @@ function groupByRound(matches: Match[]): RoundGroup[] {
 // Scores are shown in a small monospaced font to the right so they don't compete.
 //
 const CARD_W = 240   // px — mobile-friendly width
-const CARD_H = 92    // px — enough height for two player rows + divider
+const CARD_H = 126   // px — two player rows + divider + one row of game-score chips
 const CONN_W = 30    // connector line width
 const COL_PAD = 10   // gap between card edge and connector
 const LEAF_GAP = 8   // px gap between adjacent cards in the first (leaf) column
@@ -591,12 +592,13 @@ function GroupFunnelCard({ group, players, advanceCount, advancedIds, ui, rowRef
 // Design goals:
 //  • Name is the primary element — large, never truncated by score
 //  • Set score (games won) is small monospaced digits on the right
-//  • Individual game point-scores are hidden here (too cramped)
+//  • Per-game score chips shown at the bottom, same as MatchCard elsewhere,
+//    so "All Groups"/full-bracket view matches every other match card.
 //  • Completed cards get a clear grey background
 //  • Trophy emoji for winner — no icon import needed
 //
 function DrawCard({ match, isAdmin, onClick, ui }: { match: Match; isAdmin?: boolean; onClick?: () => void; ui: SportUiClasses }) {
-  const { player1, player2, player1_games, player2_games, status, winner_id } = match
+  const { player1, player2, player1_games, player2_games, status, winner_id, games } = match
 
   const isComplete = status === 'complete'
   const isLive     = status === 'live'
@@ -604,6 +606,12 @@ function DrawCard({ match, isAdmin, onClick, ui }: { match: Match; isAdmin?: boo
 
   const p1Win = isComplete && winner_id === match.player1_id
   const p2Win = isComplete && winner_id === match.player2_id
+
+  const sortedGames = games
+    ? [...games].sort((a, b) => a.game_number - b.game_number).filter(g => g.score1 != null)
+    : []
+  // Declared win = complete but no real game scores recorded
+  const isDeclared = isComplete && sortedGames.length === 0
 
   const cardClass = (isComplete || isBye)
     ? 'draw-card-complete'
@@ -655,6 +663,30 @@ function DrawCard({ match, isAdmin, onClick, ui }: { match: Match; isAdmin?: boo
         showScore={isLive || isComplete}
         matchIsBye={isBye}
       />
+
+      {/* Per-game score chips — same chip style as MatchCard, kept to one
+          compact row so the fixed-height bracket card layout stays intact. */}
+      {sortedGames.length > 0 && (isLive || isComplete) && (
+        <div className="px-2.5 pb-1.5 pt-1 flex items-center gap-1 flex-wrap overflow-hidden border-t border-border/20" style={{ maxHeight: 22 }}>
+          {sortedGames.map((g, i) => {
+            const p1WonGame = g.winner_id === match.player1_id
+            return (
+              <span key={g.id ?? i} className={cn(
+                'text-[9px] font-mono tabular-nums px-1 py-0.5 rounded border leading-none shrink-0',
+                p1WonGame ? cn(ui.text, ui.bgLight, ui.borderLight) : GAME_CHIP_LOSS_CLS,
+              )}>
+                {g.score1}–{g.score2}
+              </span>
+            )
+          })}
+        </div>
+      )}
+      {isDeclared && (
+        <div className="px-2.5 pb-1.5 pt-1 border-t border-border/20">
+          <span className="text-[9px] text-muted-foreground/60 italic">Admin-declared result</span>
+        </div>
+      )}
+
       {isLive && (
         <div style={{
           height:     3,
