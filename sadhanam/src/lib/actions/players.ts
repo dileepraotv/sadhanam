@@ -61,23 +61,36 @@ export async function addPlayer(tournamentId: string, formData: FormData): Promi
 }
 
 // ── Bulk add players from multiline text ──────────────────────────────────────
-// Format: Name | Club | Seed | Group
-// Only Name is required. Group is a positive integer (1, 2, 3…) or empty.
+// Singles format: Name | Club | Seed | Group
+// Doubles format (tournament.is_doubles): Name | Partner | Club | Seed | Group
+// Only Name (and Partner, for doubles) is required. Group is a positive
+// integer (1, 2, 3…) or empty.
 export async function bulkAddPlayers(tournamentId: string, text: string): Promise<{ error?: string; count?: number }> {
   const supabase = createClient()
+
+  const { data: tournament } = await supabase
+    .from('tournaments').select('is_doubles').eq('id', tournamentId).single()
+  const isDoubles = tournament?.is_doubles === true
 
   const lines = text.split('\n').map(l => l.trim()).filter(Boolean)
   if (!lines.length) return { error: 'No player names provided' }
 
-  const { count } = await supabase
-    .from('players')
-    .select('id', { count: 'exact', head: true })
-    .eq('tournament_id', tournamentId)
   const rows = lines.map(line => {
     // Support pipe-separated (|), tab-separated (Excel paste), comma-separated
     const sep    = line.includes('|') ? '|' : line.includes('\t') ? '\t' : ','
     const parts  = line.split(sep).map(p => p.trim())
-    const name           = parts[0] ?? ''
+    const name = parts[0] ?? ''
+    if (isDoubles) {
+      const partner_name   = parts[1] || null
+      const club           = parts[2] || null
+      const rawSeed        = parts[3]
+      const rawGroup       = parts[4]
+      const seed           = rawSeed ? parseInt(rawSeed, 10) : null
+      const validSeed      = seed && Number.isInteger(seed) && seed >= 1 ? seed : null
+      const groupNum       = rawGroup ? parseInt(rawGroup, 10) : null
+      const preferredGroup = groupNum && Number.isInteger(groupNum) && groupNum >= 1 ? groupNum : null
+      return { tournament_id: tournamentId, name, partner_name, club, seed: validSeed, preferred_group: preferredGroup }
+    }
     const club           = parts[1] || null
     const rawSeed        = parts[2]
     const rawGroup       = parts[3]
@@ -85,10 +98,17 @@ export async function bulkAddPlayers(tournamentId: string, text: string): Promis
     const validSeed      = seed && Number.isInteger(seed) && seed >= 1 ? seed : null
     const groupNum       = rawGroup ? parseInt(rawGroup, 10) : null
     const preferredGroup = groupNum && Number.isInteger(groupNum) && groupNum >= 1 ? groupNum : null
-    return { tournament_id: tournamentId, name, club, seed: validSeed, preferred_group: preferredGroup }
+    return { tournament_id: tournamentId, name, partner_name: null as string | null, club, seed: validSeed, preferred_group: preferredGroup }
   }).filter(r => r.name.trim().length >= 1)
 
   if (!rows.length) return { error: 'No valid player names found' }
+
+  if (isDoubles) {
+    const missingPartner = rows.find(r => !r.partner_name)
+    if (missingPartner) {
+      return { error: `"${missingPartner.name}" is missing a partner name — doubles entrants need both names (format: Name | Partner | Club | Seed | Group)` }
+    }
+  }
 
   const { error } = await supabase.from('players').insert(rows)
   if (error) {

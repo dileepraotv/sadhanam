@@ -37,6 +37,7 @@
 
 import type { Match, Game, Player } from '@/lib/types'
 import type { PlayerStanding, GroupStandings, RRGroup, TiebreakerReason } from './types'
+import { playerDisplayName } from '@/lib/utils'
 
 // ── Internal accumulator ──────────────────────────────────────────────────────
 
@@ -56,11 +57,15 @@ interface PlayerAccumulator {
 }
 
 function emptyAccumulator(player: {
-  id: string; name: string; seed: number | null; club: string | null
+  id: string; name: string; seed: number | null; club: string | null; partner_name?: string | null
 }): PlayerAccumulator {
   return {
     playerId:        player.id,
-    playerName:      player.name,
+    // Doubles pairs (tournament.is_doubles, e.g. carrom/table tennis doubles
+    // RR+KO) store the pair as a single `players` row with partner_name set.
+    // Render "Name / Partner" everywhere standings are shown, same as the
+    // bracket, fixtures and scoring pages already do via playerDisplayName().
+    playerName:      playerDisplayName(player),
     playerSeed:      player.seed,
     playerClub:      player.club,
     matchesPlayed:   0,
@@ -108,7 +113,7 @@ export function computeGroupStandings(
   for (const pid of group.playerIds) {
     const p = playerMap.get(pid)
     if (!p) continue
-    acc.set(pid, emptyAccumulator({ id: p.id, name: p.name, seed: p.seed, club: p.club }))
+    acc.set(pid, emptyAccumulator({ id: p.id, name: p.name, seed: p.seed, club: p.club, partner_name: p.partner_name }))
   }
 
   // Build games-by-match lookup

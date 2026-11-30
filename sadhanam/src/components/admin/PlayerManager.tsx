@@ -355,12 +355,18 @@ export function PlayerManager({ tournament, players }: PlayerManagerProps) {
               <div className="flex flex-col gap-3">
                 <div className="flex flex-col gap-1.5">
                   <Label>
-                    One player per line · Format:{' '}
-                    <code className="font-mono text-orange-600 text-xs bg-muted/60 px-1 rounded">Name | Club | Seed | Group</code>
-                    <span className="ml-2 text-muted-foreground text-xs">(only name required)</span>
+                    One {isDoubles ? 'pair' : 'player'} per line · Format:{' '}
+                    <code className="font-mono text-orange-600 text-xs bg-muted/60 px-1 rounded">
+                      {isDoubles ? 'Name | Partner | Club | Seed | Group' : 'Name | Club | Seed | Group'}
+                    </code>
+                    <span className="ml-2 text-muted-foreground text-xs">
+                      {isDoubles ? '(name & partner required)' : '(only name required)'}
+                    </span>
                   </Label>
                   <Textarea
-                    placeholder={'Alice Tran|City TTC|1|1\nBruno Melo|Westside TTC|2|2\nChen Wei||3|1\nDiana Park\nEvan Ng|North Club||4'}
+                    placeholder={isDoubles
+                      ? 'Alice Tran|Bob Reyes|City TTC|1|1\nChen Wei|Diana Park|Westside TTC|2|2\nEvan Ng|Farah Khan||3|1'
+                      : 'Alice Tran|City TTC|1|1\nBruno Melo|Westside TTC|2|2\nChen Wei||3|1\nDiana Park\nEvan Ng|North Club||4'}
                     value={bulkText}
                     onChange={e => setBulkText(e.target.value)}
                     rows={8} className="font-mono text-sm"

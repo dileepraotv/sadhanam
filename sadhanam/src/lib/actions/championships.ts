@@ -135,10 +135,19 @@ export async function createEvent(cid: string, formData: FormData) {
     created_by: user.id,
   }
 
-  // Carrom-only fields (migration v14). Harmless to omit for other sports —
-  // the DB defaults (25/3/8, is_doubles=false) apply.
+  // is_doubles (migration v14) — originally carrom-only, now also offered for
+  // table tennis Knockout / Round Robin + Knockout (doubles pairs stored as a
+  // `players` row with partner_name set, reusing the singles bracket/RR/
+  // standings code as-is). Harmless to omit for other sports/formats — the
+  // DB default (is_doubles=false) applies, and the "new event" form only
+  // ever submits 'true' for a sport+format combo that actually supports it.
+  if (sport_type === 'carrom' || sport_type === 'table_tennis') {
+    insertRow.is_doubles = formData.get('is_doubles') === 'true'
+  }
+
+  // Carrom-only board scoring fields (migration v14). Harmless to omit for
+  // other sports — the DB defaults (25/3/8) apply.
   if (sport_type === 'carrom') {
-    insertRow.is_doubles          = formData.get('is_doubles') === 'true'
     const boardTarget = Number(formData.get('carrom_board_target'))
     const queenValue   = Number(formData.get('carrom_queen_value'))
     const maxBoards    = Number(formData.get('carrom_max_boards'))

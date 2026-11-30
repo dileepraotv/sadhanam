@@ -16,7 +16,7 @@
  */
 
 import { X, Trophy } from 'lucide-react'
-import { cn }         from '@/lib/utils'
+import { cn, playerDisplayName } from '@/lib/utils'
 import type { Match, Game } from '@/lib/types'
 import { LiveBadge }  from '@/components/shared/LiveBadge'
 import {
@@ -250,7 +250,7 @@ function PlayerNameBlock({ player, isWinner, isLoser, align }: {
         'font-display font-bold text-white text-base leading-tight',
         isLoser && 'opacity-50',
       )}>
-        {player?.name ?? 'TBD'}
+        {player ? playerDisplayName(player) : 'TBD'}
       </span>
       {player?.club && (
         <span className="text-[10px] text-white/40 truncate max-w-[100px]">{player.club}</span>
