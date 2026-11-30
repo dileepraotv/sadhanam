@@ -111,8 +111,18 @@ export async function createEvent(cid: string, formData: FormData) {
 
   if (!name) throw new Error('Event name is required')
 
-  // Inherit location from championship
-  const { data: champ } = await supabase.from('championships').select('location').eq('id', cid).single()
+  // Verify ownership of the target championship AND inherit its location.
+  // Without this check, any authenticated user could create an event under
+  // a championship they don't own by guessing/copying its id from a public
+  // URL — championship ids are not secret, they're visible on every
+  // published championship page.
+  const { data: champ } = await supabase
+    .from('championships')
+    .select('location')
+    .eq('id', cid)
+    .eq('created_by', user.id)
+    .single()
+  if (!champ) throw new Error('Championship not found or not authorized')
 
   const insertRow: Record<string, unknown> = {
     name,

@@ -37,6 +37,7 @@ import {
   computeCarromMatchState,
 } from '@/lib/scoring/engine'
 import { FORMAT_CONFIGS, SPORT_RULES } from '@/lib/scoring/types'
+import { assertMatchOwner } from '@/lib/match/matchOwnership'
 
 // ── Shared: load match with its tournament format ─────────────────────────────
 async function loadMatchWithFormat(supabase: ReturnType<typeof createClient>, matchId: string) {
@@ -51,7 +52,7 @@ async function loadMatchWithFormat(supabase: ReturnType<typeof createClient>, ma
       next_match_id, next_slot, started_at,
       match_kind, match_format, round_name,
       bracket_side, loser_next_match_id, loser_next_slot,
-      tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards, stage1_complete )
+      tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards, stage1_complete, created_by )
     `)
     .eq('id', matchId)
     .single()
@@ -68,7 +69,7 @@ async function loadMatchWithFormat(supabase: ReturnType<typeof createClient>, ma
         next_match_id, next_slot, started_at,
         match_kind, round_name,
         bracket_side, loser_next_match_id, loser_next_slot,
-        tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards, stage1_complete )
+        tournament:tournaments ( id, format, status, championship_id, sport_type, carrom_board_target, carrom_max_boards, stage1_complete, created_by )
       `)
       .eq('id', matchId)
       .single()
@@ -143,12 +144,68 @@ async function loadGames(supabase: ReturnType<typeof createClient>, matchId: str
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Shared: safely write a winner/loser id into a downstream match's slot.
+//
+// Why this exists: a completed match's result can be propagated more than
+// once in practice — an admin edits/corrects an earlier-round score after
+// the downstream match has already been manually fixed ("Replace Player"),
+// or a retried save re-runs the same propagation. A blind UPDATE would
+// silently overwrite that correction, or silently reassign a player on a
+// match that has already started/finished, with no error shown to anyone.
+//
+// This guard only blocks the dangerous case: the destination slot already
+// holds a DIFFERENT player AND that destination match is already live or
+// complete (i.e. it has actually been played). In every other case —
+// empty slot, idempotent re-write of the same value, or a destination
+// that hasn't started yet — behavior is unchanged from before.
+// ─────────────────────────────────────────────────────────────────────────────
+async function safeAdvanceSlot(
+  supabase: ReturnType<typeof createClient>,
+  destMatchId: string,
+  column: 'player1_id' | 'player2_id',
+  value: string,
+  label: string,
+): Promise<{ error?: string }> {
+  const { data: dest } = await supabase
+    .from('matches')
+    .select('id, status, player1_id, player2_id')
+    .eq('id', destMatchId)
+    .single()
+
+  if (dest) {
+    const current = column === 'player1_id' ? dest.player1_id : dest.player2_id
+    const destStarted = dest.status === 'live' || dest.status === 'complete'
+    if (destStarted && current && current !== value) {
+      // Noteworthy, low-frequency event — surface it in server logs (Vercel
+      // captures console.error in Function Logs automatically) since it's
+      // otherwise invisible: the admin just sees a blocked-save error, with
+      // no record anywhere of which match/slot was protected from a clobber.
+      console.error('[bracket-guard] blocked overwrite of an already-started downstream slot', {
+        destMatchId, column, attemptedValue: value, currentValue: current, destStatus: dest.status, label,
+      })
+      return {
+        error: `Match complete, but the next match already has a different player in that slot and has already started. ` +
+               `This usually means that slot was manually corrected — please resolve it directly in the bracket instead of re-saving this score.`,
+      }
+    }
+  }
+
+  const { error } = await supabase.from('matches').update({ [column]: value }).eq('id', destMatchId)
+  if (error) return { error: `Match complete but ${label} failed: ${error.message}. Please refresh and try again.` }
+  return {}
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Shared: propagate a completed match's winner through the bracket.
 // Mirrors the inline logic in saveGameScore/bulkSaveGameScores (steps 9b-9c)
 // so chess/carrom's single-shot save functions get the same bracket-advance,
 // DE/bronze loser-routing, and tournament-completion behavior for free.
+//
+// Exported (despite being an internal helper) so the clobber-guard invariant
+// in safeAdvanceSlot can be covered by a focused unit test without having to
+// mock the entire saveGameScore/bulkSaveGameScores scoring pipeline.
 // ─────────────────────────────────────────────────────────────────────────────
-async function propagateMatchCompletion(
+export async function propagateMatchCompletion(
   supabase: ReturnType<typeof createClient>,
   matchId: string,
   match: {
@@ -169,8 +226,8 @@ async function propagateMatchCompletion(
 
   if (match.next_match_id) {
     const col = match.next_slot === 1 ? 'player1_id' : 'player2_id'
-    const { error } = await supabase.from('matches').update({ [col]: matchWinnerId }).eq('id', match.next_match_id)
-    if (error) return { error: `Match complete but bracket advance failed: ${error.message}. Please refresh and try again.` }
+    const result = await safeAdvanceSlot(supabase, match.next_match_id, col, matchWinnerId, 'bracket advance')
+    if (result.error) return result
   }
 
   const routeLoser = match.bracket_side === 'winners' || match.bracket_side == null
@@ -178,8 +235,8 @@ async function propagateMatchCompletion(
     const loserId = match.player1_id === matchWinnerId ? match.player2_id : match.player1_id
     if (loserId) {
       const col = match.loser_next_slot === 1 ? 'player1_id' : 'player2_id'
-      const { error } = await supabase.from('matches').update({ [col]: loserId }).eq('id', match.loser_next_match_id)
-      if (error) return { error: `Match complete but Losers Bracket routing failed: ${error.message}. Please refresh and try again.` }
+      const result = await safeAdvanceSlot(supabase, match.loser_next_match_id, col, loserId, 'Losers Bracket routing')
+      if (result.error) return result
     }
   }
 
@@ -206,12 +263,17 @@ export async function saveChessResult(
 ): Promise<{ success: true } | { success: false; error: string }> {
   const supabase = createClient()
 
+  const { data: { user: chessUser } } = await supabase.auth.getUser()
+  if (!chessUser) return { success: false, error: 'Not authenticated' }
+
   let match: Awaited<ReturnType<typeof loadMatchWithFormat>>
   try {
     match = await loadMatchWithFormat(supabase, matchId)
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+  const ownerErr0 = assertMatchOwner(match, chessUser.id)
+  if (ownerErr0) return { success: false, error: ownerErr0 }
 
   const p1 = match.player1_id
   const p2 = match.player2_id
@@ -272,6 +334,8 @@ export async function saveCarromBoard(
   points:       number,
 ): Promise<{ success: true } | { success: false; error: string }> {
   const supabase = createClient()
+  const { data: { user: carromUser } } = await supabase.auth.getUser()
+  if (!carromUser) return { success: false, error: 'Not authenticated' }
 
   let match: Awaited<ReturnType<typeof loadMatchWithFormat>>
   let existingGames: Game[]
@@ -283,6 +347,8 @@ export async function saveCarromBoard(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+  const ownerErrCarrom = assertMatchOwner(match, carromUser.id)
+  if (ownerErrCarrom) return { success: false, error: ownerErrCarrom }
 
   const p1 = match.player1_id
   const p2 = match.player2_id
@@ -362,6 +428,8 @@ export async function saveGameScore(
   score2:     number,
 ): Promise<{ success: true } | { success: false; error: string }> {
   const supabase = createClient()
+  const { data: { user: scoreUser } } = await supabase.auth.getUser()
+  if (!scoreUser) return { success: false, error: 'Not authenticated' }
 
   // ── 1+2. Load match AND existing games in parallel ──────────────────────────
   let match: Awaited<ReturnType<typeof loadMatchWithFormat>>
@@ -374,6 +442,8 @@ export async function saveGameScore(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+  const ownerErr1 = assertMatchOwner(match, scoreUser.id)
+  if (ownerErr1) return { success: false, error: ownerErr1 }
 
   const lockErr1 = rrStageLockError(match)
   if (lockErr1) return { success: false, error: lockErr1 }
@@ -474,51 +544,14 @@ export async function saveGameScore(
     await updateSubmatchResult(matchId, match.tournament_id)
   }
 
-  // ── 9b. Propagate winner to next match (KO brackets only) ──────────────────
-  if (matchWinnerId && match.next_match_id) {
-    const col = match.next_slot === 1 ? 'player1_id' : 'player2_id'
-    const { error: propErr } = await supabase
-      .from('matches')
-      .update({ [col]: matchWinnerId })
-      .eq('id', match.next_match_id)
-    if (propErr) return { success: false, error: `Match complete but bracket advance failed: ${propErr.message}. Please refresh and try again.` }
-  }
-
-  // ── 9b-DE/Bronze. Route loser into Losers Bracket (DE) or 3rd-place match ──
-  // Single-elim semifinal losers have bracket_side=null but may carry
-  // loser_next_match_id pointing at the bronze-medal match (see knockout.ts).
-  const bracketSide = (match as unknown as { bracket_side?: string | null }).bracket_side
-  const loserNextMatchId = (match as unknown as { loser_next_match_id?: string | null }).loser_next_match_id
-  const loserNextSlot = (match as unknown as { loser_next_slot?: number | null }).loser_next_slot
-  const routeLoser = bracketSide === 'winners' || bracketSide == null
-  if (isMatchComplete && routeLoser && loserNextMatchId && matchWinnerId) {
-    const loserId = match.player1_id === matchWinnerId ? match.player2_id : match.player1_id
-    if (loserId) {
-      const col = loserNextSlot === 1 ? 'player1_id' : 'player2_id'
-      const { error: lbErr } = await supabase
-        .from('matches')
-        .update({ [col]: loserId })
-        .eq('id', loserNextMatchId)
-      if (lbErr) return { success: false, error: `Match complete but Losers Bracket routing failed: ${lbErr.message}. Please refresh and try again.` }
-    }
-  }
-
-  // ── 9b-GF. Grand Final special handling ────────────────────────────────────
-  if (isMatchComplete && bracketSide === 'grand_final' && matchWinnerId) {
-    const { advanceDEPlayers } = await import('./doubleElimination')
-    await advanceDEPlayers(matchId, match.tournament_id)
-    // advanceDEPlayers handles tournament completion — skip step 9c for GF
-  } else {
-    // ── 9c. If this is the KO Final, mark tournament complete ────────────────
-    // Round-robin and team_submatch matches never advance via next_match_id.
-    // The 3rd-place/bronze match also has no next_match_id but must not
-    // trigger tournament completion on its own.
-    if (matchWinnerId && !match.next_match_id && match.match_kind !== 'round_robin' && bracketSide !== 'grand_final' && match.round_name !== '3rd Place') {
-      await supabase
-        .from('tournaments')
-        .update({ status: 'complete' })
-        .eq('id', match.tournament_id)
-    }
+  // ── 9b/9c. Propagate winner+loser through the bracket and handle KO-final
+  // tournament completion — shared with saveChessResult/saveCarromBoard/
+  // bulkSaveGameScores/declareMatchWinner via propagateMatchCompletion (also
+  // guards against clobbering a manually-corrected or already-played
+  // downstream match — see safeAdvanceSlot).
+  if (isMatchComplete) {
+    const propResult = await propagateMatchCompletion(supabase, matchId, match, matchWinnerId)
+    if (propResult.error) return { success: false, error: propResult.error }
   }
 
   // ── 10. Audit log — fire and forget (non-blocking) ─────────────────────────
@@ -550,6 +583,8 @@ export async function deleteGameScore(
   gameNumber: number,
 ): Promise<{ success: true } | { success: false; error: string }> {
   const supabase = createClient()
+  const { data: { user: delUser } } = await supabase.auth.getUser()
+  if (!delUser) return { success: false, error: 'Not authenticated' }
 
   let match: Awaited<ReturnType<typeof loadMatchWithFormat>>
   try {
@@ -557,6 +592,8 @@ export async function deleteGameScore(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+  const ownerErrDel = assertMatchOwner(match, delUser.id)
+  if (ownerErrDel) return { success: false, error: ownerErrDel }
 
   const lockErrDel = rrStageLockError(match)
   if (lockErrDel) return { success: false, error: lockErrDel }
@@ -650,6 +687,8 @@ export async function deleteCarromBoard(
   boardNumber: number,
 ): Promise<{ success: true } | { success: false; error: string }> {
   const supabase = createClient()
+  const { data: { user: delCarromUser } } = await supabase.auth.getUser()
+  if (!delCarromUser) return { success: false, error: 'Not authenticated' }
 
   let match: Awaited<ReturnType<typeof loadMatchWithFormat>>
   try {
@@ -657,6 +696,8 @@ export async function deleteCarromBoard(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+  const ownerErrDelCarrom = assertMatchOwner(match, delCarromUser.id)
+  if (ownerErrDelCarrom) return { success: false, error: ownerErrDelCarrom }
 
   const player1Id          = match.player1_id
   const player2Id          = match.player2_id
@@ -731,15 +772,19 @@ export async function deleteCarromBoard(
 // ─────────────────────────────────────────────────────────────────────────────
 export async function setMatchLive(matchId: string): Promise<void> {
   const supabase = createClient()
+  const { data: { user: liveUser } } = await supabase.auth.getUser()
+  if (!liveUser) throw new Error('Not authenticated')
 
   // Include championship_id via join — avoids a second round-trip later
   const { data: match } = await supabase
     .from('matches')
-    .select('tournament_id, status, player1_id, player2_id, match_kind, tournament:tournaments(championship_id, stage1_complete)')
+    .select('tournament_id, status, player1_id, player2_id, match_kind, tournament:tournaments(championship_id, stage1_complete, created_by)')
     .eq('id', matchId)
     .single()
 
   if (!match) throw new Error('Match not found')
+  const ownerErrLive = assertMatchOwner(match, liveUser.id)
+  if (ownerErrLive) throw new Error(ownerErrLive)
   if (match.status === 'complete') {
     throw new Error('Cannot re-open a completed match this way. Delete a game score to make corrections.')
   }
@@ -775,11 +820,13 @@ export async function declareMatchWinner(
   // two follow-up round-trips later in the function.
   const { data: match } = await supabase
     .from('matches')
-    .select('tournament_id, player1_id, player2_id, status, next_match_id, next_slot, match_kind, round_name, bracket_side, loser_next_match_id, loser_next_slot, tournament:tournaments(championship_id, stage1_complete)')
+    .select('tournament_id, player1_id, player2_id, status, next_match_id, next_slot, match_kind, round_name, bracket_side, loser_next_match_id, loser_next_slot, tournament:tournaments(championship_id, stage1_complete, created_by)')
     .eq('id', matchId)
     .single()
 
   if (!match) return { success: false, error: 'Match not found' }
+  const ownerErrDeclare = assertMatchOwner(match, user.id)
+  if (ownerErrDeclare) return { success: false, error: ownerErrDeclare }
   if (match.status === 'complete') return { success: false, error: 'Match is already complete.' }
   const lockErrDeclare = rrStageLockError(match)
   if (lockErrDeclare) return { success: false, error: lockErrDeclare }
@@ -821,34 +868,16 @@ export async function declareMatchWinner(
     await updateSubmatchResult(matchId, match.tournament_id)
   }
 
-  // 2. KO bracket: propagate real winner to next match using next_slot
-  // next_slot is now included in the initial select — no re-fetch needed.
-  if (!isTeamSub && match.next_match_id) {
-    const col = (match.next_slot ?? 2) === 1 ? 'player1_id' : 'player2_id'
-    await supabase.from('matches').update({ [col]: winnerId }).eq('id', match.next_match_id)
-  }
-
-  // 2b. DE: Route loser to Losers Bracket
-  const dMatchBracketSide = (match as unknown as { bracket_side?: string | null }).bracket_side
-  const dLoserNextMatchId = (match as unknown as { loser_next_match_id?: string | null }).loser_next_match_id
-  const dLoserNextSlot    = (match as unknown as { loser_next_slot?: number | null }).loser_next_slot
-  const dRouteLoser = dMatchBracketSide === 'winners' || dMatchBracketSide == null
-  if (!isTeamSub && dRouteLoser && dLoserNextMatchId) {
-    const loserId = winnerId === match.player1_id ? match.player2_id : match.player1_id
-    if (loserId) {
-      const col = dLoserNextSlot === 1 ? 'player1_id' : 'player2_id'
-      await supabase.from('matches').update({ [col]: loserId }).eq('id', dLoserNextMatchId)
-    }
-  }
-  // 2c. DE Grand Final special handling
-  if (!isTeamSub && dMatchBracketSide === 'grand_final') {
-    const { advanceDEPlayers } = await import('./doubleElimination')
-    await advanceDEPlayers(matchId, match.tournament_id)
-  }
-
-  // 3. KO Final: mark tournament complete when there's no next match
-  if (!isTeamSub && !match.next_match_id && match.match_kind !== 'round_robin' && dMatchBracketSide !== 'grand_final' && match.round_name !== '3rd Place') {
-    await supabase.from('tournaments').update({ status: 'complete' }).eq('id', match.tournament_id)
+  // 2-3. KO bracket: propagate winner+loser through the bracket and handle
+  // KO-final tournament completion — shared with saveGameScore/
+  // bulkSaveGameScores/saveChessResult/saveCarromBoard via
+  // propagateMatchCompletion (also guards against clobbering a manually-
+  // corrected or already-played downstream match — see safeAdvanceSlot).
+  // Team submatches don't advance through the bracket this way (no real
+  // next_match_id/winner routing — see step 1 above).
+  if (!isTeamSub) {
+    const propResult = await propagateMatchCompletion(supabase, matchId, match, winnerId)
+    if (propResult.error) return { success: false, error: propResult.error }
   }
 
   await supabase.from('audit_log').insert({
@@ -876,10 +905,12 @@ export async function updateMatchFormat(
 
   const { data: match } = await supabase
     .from('matches')
-    .select('tournament_id, status')
+    .select('tournament_id, status, tournament:tournaments(created_by)')
     .eq('id', matchId)
     .single()
   if (!match) return { success: false, error: 'Match not found' }
+  const ownerErrFmt = assertMatchOwner(match, user.id)
+  if (ownerErrFmt) return { success: false, error: ownerErrFmt }
   // Allow format changes even on completed matches — format is display metadata
   // The edit flow needs to change format BEFORE resetting scores
 
@@ -921,6 +952,8 @@ export async function bulkSaveGameScores(
   if (!entries.length) return { success: true, skippedCount: 0, decidingGameNumber: null }
 
   const supabase = createClient()
+  const { data: { user: bulkUser } } = await supabase.auth.getUser()
+  if (!bulkUser) return { success: false, error: 'Not authenticated' }
 
   // ── 1. Load match + existing games in parallel ──────────────────────────
   let match: Awaited<ReturnType<typeof loadMatchWithFormat>>
@@ -933,6 +966,8 @@ export async function bulkSaveGameScores(
   } catch (e) {
     return { success: false, error: (e as Error).message }
   }
+  const ownerErrBulk = assertMatchOwner(match, bulkUser.id)
+  if (ownerErrBulk) return { success: false, error: ownerErrBulk }
 
   const lockErrBulk = rrStageLockError(match)
   if (lockErrBulk) return { success: false, error: lockErrBulk }
@@ -1047,33 +1082,14 @@ export async function bulkSaveGameScores(
       await updateSubmatchResult(matchId, match.tournament_id)
     }
 
-    // ── 10. Propagate winner to next match (KO brackets only) ────────────────
-    if (matchWinnerId && match.next_match_id) {
-      const col = match.next_slot === 1 ? 'player1_id' : 'player2_id'
-      const { error: propErr } = await supabase
-        .from('matches').update({ [col]: matchWinnerId }).eq('id', match.next_match_id)
-      if (propErr) return { success: false, error: `Match saved but bracket advance failed: ${propErr.message}` }
-    }
-
-    // ── 11. DE/Bronze: route loser to Losers Bracket or 3rd-place match ──────
-    const bracketSide = (match as unknown as { bracket_side?: string | null }).bracket_side
-    const loserNextMatchId = (match as unknown as { loser_next_match_id?: string | null }).loser_next_match_id
-    const loserNextSlot = (match as unknown as { loser_next_slot?: number | null }).loser_next_slot
-    const routeLoser = bracketSide === 'winners' || bracketSide == null
-    if (isMatchComplete && routeLoser && loserNextMatchId && matchWinnerId) {
-      const loserId = match.player1_id === matchWinnerId ? match.player2_id : match.player1_id
-      if (loserId) {
-        const col = loserNextSlot === 1 ? 'player1_id' : 'player2_id'
-        await supabase.from('matches').update({ [col]: loserId }).eq('id', loserNextMatchId)
-      }
-    }
-
-    // ── 12. Grand Final / KO Final completion ─────────────────────────────────
-    if (isMatchComplete && bracketSide === 'grand_final' && matchWinnerId) {
-      const { advanceDEPlayers } = await import('./doubleElimination')
-      await advanceDEPlayers(matchId, match.tournament_id)
-    } else if (matchWinnerId && !match.next_match_id && match.match_kind !== 'round_robin' && bracketSide !== 'grand_final' && match.round_name !== '3rd Place') {
-      await supabase.from('tournaments').update({ status: 'complete' }).eq('id', match.tournament_id)
+    // ── 10-12. Propagate winner+loser through the bracket and handle KO-final
+    // tournament completion — shared with saveGameScore/saveChessResult/
+    // saveCarromBoard/declareMatchWinner via propagateMatchCompletion (also
+    // guards against clobbering a manually-corrected or already-played
+    // downstream match — see safeAdvanceSlot).
+    if (isMatchComplete) {
+      const propResult = await propagateMatchCompletion(supabase, matchId, match, matchWinnerId)
+      if (propResult.error) return { success: false, error: propResult.error }
     }
 
     // ── 13. Audit log (fire and forget) ───────────────────────────────────────

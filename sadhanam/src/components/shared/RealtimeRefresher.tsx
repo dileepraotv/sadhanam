@@ -10,6 +10,14 @@
  *
  * Drop this anywhere on a page that needs live updates.
  * When `pollIntervalMs` is also provided, falls back to polling as a safety net.
+ *
+ * `hasLive` scales the polling fallback: the realtime subscription stays on
+ * regardless (so a brand-new live match is still picked up promptly), but
+ * when nothing is currently live there is nothing urgent to catch, so the
+ * poll backs off to `idlePollIntervalMs` instead of polling every tab every
+ * `pollIntervalMs` regardless of whether anything could possibly have
+ * changed. This matches the same "don't needlessly re-run a full query per
+ * viewer" fix already applied to the per-tournament realtime hook.
  */
 
 import { useEffect } from 'react'
@@ -17,13 +25,15 @@ import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 
 interface Props {
-  /** Refresh even if no realtime event — polling safety net. Default 20s. */
+  /** Refresh interval while something is live. Default 20s. */
   pollIntervalMs?: number
-  /** Only subscribe when there are live matches (avoids unnecessary connections). */
+  /** Refresh interval when nothing is live — a much longer safety net. Default 90s. */
+  idlePollIntervalMs?: number
+  /** Whether there are currently live matches (drives which poll interval is used). */
   hasLive?: boolean
 }
 
-export function RealtimeRefresher({ pollIntervalMs = 20_000, hasLive = true }: Props) {
+export function RealtimeRefresher({ pollIntervalMs = 20_000, idlePollIntervalMs = 90_000, hasLive = true }: Props) {
   const router = useRouter()
 
   useEffect(() => {
@@ -47,15 +57,18 @@ export function RealtimeRefresher({ pollIntervalMs = 20_000, hasLive = true }: P
       .subscribe()
 
     // ── Polling fallback (runs regardless of WS support) ──────────────────────
+    // Shorter interval while something is live (users are actively watching
+    // scores update); much longer when idle, since the realtime subscription
+    // above already catches the common case of a match going live.
     const interval = setInterval(() => {
       router.refresh()
-    }, pollIntervalMs)
+    }, hasLive ? pollIntervalMs : idlePollIntervalMs)
 
     return () => {
       supabase.removeChannel(channel)
       clearInterval(interval)
     }
-  }, [router, pollIntervalMs])
+  }, [router, pollIntervalMs, idlePollIntervalMs, hasLive])
 
   // Render nothing — purely a side-effect component
   return null
