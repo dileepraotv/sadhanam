@@ -38,18 +38,33 @@ jest.mock('@/components/ui/toaster', () => ({
 const mockTournament: Tournament = {
   id: 'tour-1',
   name: 'Test Tournament',
-  format: 'multi_rr_to_knockout',
-  players_count: 24,
+  description: null,
+  location: null,
+  date: null,
+  format: 'bo3',
+  status: 'active',
+  published: true,
+  bracket_generated: false,
+  championship_id: null,
+  created_by: 'user-1',
   created_at: '2024-01-01',
+  updated_at: '2024-01-01',
+  sport_type: 'table_tennis',
+  format_type: 'multi_rr_to_knockout',
+  stage1_complete: false,
+  stage2_bracket_generated: false,
 }
 
 const mockPlayers: Player[] = Array.from({ length: 24 }, (_, i) => ({
   id: `player-${i}`,
-  name: `Player ${i + 1}`,
   tournament_id: 'tour-1',
+  name: `Player ${i + 1}`,
+  club: null,
+  country_code: null,
   seed: i < 4 ? i + 1 : null,
   preferred_group: null,
   created_at: '2024-01-01',
+  updated_at: '2024-01-01',
 }))
 
 const mockStage: Stage = {
@@ -59,14 +74,14 @@ const mockStage: Stage = {
   stage_type: 'round_robin',
   config: {
     numberOfGroups: 6,
-    perGroup: 4,
     advanceCount: 2,
     matchFormat: 'bo3',
     allowBestThird: false,
     bestThirdCount: 0,
   },
-  stage1_complete: false,
+  status: 'active',
   created_at: '2024-01-01',
+  updated_at: '2024-01-01',
 }
 
 // ── TEST SETUP ────────────────────────────────────────────────────────────
@@ -93,7 +108,14 @@ describe('MultiStageSetup - Loading State Management', () => {
     mockIsPending = false
 
     ;(useLoading as jest.Mock).mockReturnValue({ setLoading: mockSetLoading })
-    ;(useTransition as jest.Mock).mockReturnValue([mockStartTransition, mockIsPending])
+    // React's useTransition() returns [isPending, startTransition] — in that
+    // order. This was previously reversed here, which meant isPending always
+    // evaluated to a truthy function reference (so every button rendered its
+    // "…ing" loading label even before any click) and startTransition was the
+    // boolean `false` (so calling it threw "false is not a function" at
+    // runtime). That masked every assertion in this suite behind the same
+    // false "Assigning…" text.
+    ;(useTransition as jest.Mock).mockReturnValue([mockIsPending, mockStartTransition])
   })
 
   // ── LOADING STATE LIFECYCLE ────────────────────────────────────────────
@@ -362,7 +384,9 @@ describe('MultiStageSetup - Loading State Management', () => {
         },
         { timeout: 12000 }
       )
-    })
+    }, 15000) // Jest's default 5s test timeout is shorter than the 10s mocked
+      // operation + the 12s waitFor window above — give the whole test enough
+      // real wall-clock time to let the mocked 10s promise actually resolve.
   })
 
   // ── BUTTON STATE RECOVERY ──────────────────────────────────────────────
@@ -374,7 +398,7 @@ describe('MultiStageSetup - Loading State Management', () => {
       })
 
       mockIsPending = false // Track pending state
-      ;(useTransition as jest.Mock).mockReturnValue([mockStartTransition, false])
+      ;(useTransition as jest.Mock).mockReturnValue([false, mockStartTransition])
 
       const { getByText, rerender } = render(
         <MultiStageSetup
@@ -433,7 +457,12 @@ describe('MultiStageSetup - Loading State Management', () => {
         const successToasts = mockToast.mock.calls.filter(
           (call: any[]) => call[0].variant !== 'destructive'
         )
-        expect(successToasts.length).toBe(1) // Only the success toast call once
+        // The component only ever calls toast() once per outcome (error OR
+        // success, never both) — on a failed assignment, zero non-destructive
+        // toasts should have fired. This previously asserted `toBe(1)`, which
+        // contradicts the test's own title/intent ("...without success toast
+        // on failure") and never actually matched real component behavior.
+        expect(successToasts.length).toBe(0)
       })
     })
   })
@@ -506,7 +535,7 @@ describe('MultiStageSetup - Loading State Management', () => {
       )
 
       mockIsPending = true
-      ;(useTransition as jest.Mock).mockReturnValue([mockStartTransition, true])
+      ;(useTransition as jest.Mock).mockReturnValue([true, mockStartTransition])
 
       const { getByText } = render(
         <MultiStageSetup
@@ -533,7 +562,7 @@ describe('MultiStageSetup - Loading State Management', () => {
       )
 
       mockIsPending = true
-      ;(useTransition as jest.Mock).mockReturnValue([mockStartTransition, true])
+      ;(useTransition as jest.Mock).mockReturnValue([true, mockStartTransition])
 
       const { getByText } = render(
         <MultiStageSetup

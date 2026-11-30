@@ -174,6 +174,7 @@ describe('2. validateGameScore — badminton (BWF) rules', () => {
   it('sanity-checks SPORT_RULES for badminton', () => {
     expect(SPORT_RULES.badminton).toEqual({
       unitLabel: 'Game',
+      scoringModel: 'rally',
       unitWinThreshold: 21,
       deuceAt: 20,
       maxPoints: 30,
