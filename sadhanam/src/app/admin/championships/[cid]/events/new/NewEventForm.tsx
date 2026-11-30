@@ -93,7 +93,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
     label: 'Knockout',
     tagline: 'Single-elimination bracket',
     description: 'The classic knockout format. One loss and you\'re out. Seeds are placed into the bracket so top players meet in the later rounds.',
-    bullets: ['Draw supported (seeded & random)', 'Any number of players', 'Quickest format to complete', 'Best of 5 per match'],
+    bullets: ['Draw supported (seeded & random)', 'Any number of players', 'Quickest format to complete'],
     defaultName: 'Singles - Knockout',
   },
   {
@@ -101,7 +101,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
     icon: <RotateCcw className="h-4 w-4" />,
     label: 'Round Robin',
     tagline: 'Everyone plays everyone',
-    description: 'Every player faces every other player exactly once. Final standings are determined by wins, then game difference, then H2H.',
+    description: 'Every player faces every other player exactly once. Final standings are determined by wins, then head-to-head for 2-way ties, then game and point difference.',
     bullets: ['ITTF-compliant tiebreakers', 'Guaranteed matches for all', 'Great for small groups', 'Full standings table'],
     defaultName: 'Singles - Round Robin',
   },
@@ -111,26 +111,29 @@ const FORMAT_OPTIONS: FormatOption[] = [
     label: 'Double Elimination',
     tagline: 'Two losses to be knocked out',
     description: 'Winners and Losers brackets run in parallel. A player must lose twice to be eliminated, giving a second chance to every participant.',
-    bullets: ['Winners + Losers brackets', 'Grand Final with bracket reset', 'Fairer than single KO', 'Best of 5 per match'],
+    bullets: ['Winners + Losers brackets', 'Grand Final with bracket reset', 'Fairer than single KO'],
     defaultName: 'Singles - Double Elimination',
   },
   {
-    value: 'single_round_robin', category: 'singles', sports: ['table_tennis', 'badminton', 'carrom', 'chess'],
-    icon: <Users className="h-4 w-4" />,
-    label: 'Round Robin + Knockout',
-    tagline: 'Round-robin groups then knockout',
-    description: 'Players are placed into round-robin groups. Top finishers from each group advance to a single-elimination knockout bracket.',
-    bullets: ['Configure group count & size', 'Best third across groups option', 'Group standings + KO bracket', 'Most common tournament format'],
-    defaultName: 'Singles - Round Robin + Knockout',
-  },
-  {
+    // 'single_round_robin' used to be offered alongside this as a separate
+    // choice ("Round Robin + Knockout" vs "...(Flexible)"), but both call the
+    // identical buildQualifiers() code path — same per-group top-N +
+    // best-third-across-groups logic, same config options. There was never
+    // an actual "overall ranking across all groups" mode; that was a
+    // documentation error. The only real difference was admin UI flow
+    // (one combined panel vs. two explicit stages + a qualifier preview).
+    // Removed as a duplicate option across every sport — this is now the
+    // only groups-then-knockout format offered. Existing tournaments already
+    // created under 'single_round_robin' (format_type is untouched in the
+    // DB) keep working via their existing stage components; it's just no
+    // longer offered for *new* events.
     value: 'multi_rr_to_knockout', category: 'singles', sports: ['table_tennis', 'badminton', 'carrom', 'chess'],
     icon: <Layers className="h-4 w-4" />,
-    label: 'Round Robin + Knockout (Flexible)',
-    tagline: 'Top N across all groups advance',
-    description: 'Like Round Robin + Knockout, but advancement is based on overall ranking across all groups rather than per-group qualification.',
-    bullets: ['Top N players across all groups advance', 'More balanced bracket seeding', 'Best-third handling built in', 'Configurable advance count'],
-    defaultName: 'Singles - Round Robin + Knockout (Flexible)',
+    label: 'Round Robin + Knockout',
+    tagline: 'Round-robin groups then knockout',
+    description: 'Players are placed into round-robin groups. Top finishers from each group advance to a knockout bracket, with an optional best-third-across-groups wildcard. Groups and knockout are managed as separate stages, with a qualifier preview before you generate the bracket.',
+    bullets: ['Configure group count & advance count', 'Best third across groups option', 'Qualifier preview before bracket generation', 'Most common tournament format'],
+    defaultName: 'Singles - Round Robin + Knockout',
   },
   {
     value: 'team_league_ko', category: 'teams', sports: ['table_tennis', 'badminton'],
@@ -179,7 +182,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
     tagline: '3 singles + 2 doubles · knockout tie',
     structure: 'Men\'s teams · 3 singles + 2 doubles',
     description: 'Men\'s team knockout using the Thomas Cup rubber order. Each tie is 5 rubbers — 3 singles and 2 doubles. First team to win 3 rubbers wins the tie.',
-    bullets: ['Order: MS1, MD1, MS2, MD2, MS3', 'BWF-style seeded bracket draw', 'Best of 3 games, race to 21', 'Same scoring UI as other team formats'],
+    bullets: ['Order: MS1, MD1, MS2, MD2, MS3', 'BWF-style seeded bracket draw', 'Same scoring UI as other team formats'],
     defaultName: 'Teams - Thomas Cup',
   },
   {
@@ -189,7 +192,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
     tagline: '3 singles + 2 doubles · knockout tie',
     structure: 'Women\'s teams · 3 singles + 2 doubles',
     description: 'Women\'s team knockout using the Uber Cup rubber order. Each tie is 5 rubbers — 3 singles and 2 doubles. First team to win 3 rubbers wins the tie.',
-    bullets: ['Order: WS1, WD1, WS2, WD2, WS3', 'BWF-style seeded bracket draw', 'Best of 3 games, race to 21', 'Same scoring UI as other team formats'],
+    bullets: ['Order: WS1, WD1, WS2, WD2, WS3', 'BWF-style seeded bracket draw', 'Same scoring UI as other team formats'],
     defaultName: 'Teams - Uber Cup',
   },
   {
@@ -199,7 +202,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
     tagline: '5 mixed rubbers · knockout tie',
     structure: 'Mixed teams · 1 of each: MD, WS, MS, WD, XD',
     description: 'Mixed team knockout using the Sudirman Cup rubber order. Each tie is 5 rubbers covering all five disciplines. First team to win 3 rubbers wins the tie.',
-    bullets: ['Order: MD, WS, MS, WD, XD', 'One tie per round — every discipline played', 'Best of 3 games, race to 21', 'Same scoring UI as other team formats'],
+    bullets: ['Order: MD, WS, MS, WD, XD', 'One tie per round — every discipline played', 'Same scoring UI as other team formats'],
     defaultName: 'Teams - Sudirman Cup',
   },
 ]
@@ -474,12 +477,7 @@ export function NewEventForm({ cid, createAction }: Props) {
               {selected.bullets.map((b, i) => (
                 <div key={i} className="flex items-start gap-2">
                   <ArrowRight className={cn('h-3.5 w-3.5 mt-0.5 shrink-0', accent.text)} />
-                  <span className="text-xs text-muted-foreground leading-snug">
-                    {sport === 'badminton' ? b.replace('Best of 5 per match', 'Best of 3, race to 21')
-                      : sport === 'chess'   ? b.replace('Best of 5 per match', 'One decisive game per match (Win / Draw / Loss)')
-                      : sport === 'carrom'  ? b.replace('Best of 5 per match', 'Race to target points over capped boards')
-                      : b}
-                  </span>
+                  <span className="text-xs text-muted-foreground leading-snug">{b}</span>
                 </div>
               ))}
             </div>
