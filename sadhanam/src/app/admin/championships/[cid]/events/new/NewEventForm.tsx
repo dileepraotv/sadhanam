@@ -247,13 +247,8 @@ export function NewEventForm({ cid, createAction }: Props) {
   const [date,        setDate]            = useState(today)
   const [activeTab,   setActiveTab]       = useState<Category>('singles')
   const [busy,        setBusy]            = useState(false)
-  // Doubles-pair entrants (see migration v14). Originally carrom-only; also
-  // offered for table tennis Knockout / Round Robin + Knockout, where a
-  // "doubles" entrant is just a players row with partner_name set, running
-  // through the exact same singles bracket/RR machinery — no team_* format
-  // needed (those are the separate multi-rubber Corbillon/Swaythling ties).
+  // Carrom-only config — organizer-configurable per event (see migration v14)
   const [isDoubles,        setIsDoubles]       = useState(false)
-  // Carrom-only board scoring config below (points/boards/queen value).
   const [carromPreset,     setCarromPreset]    = useState<'icf25' | 'club29' | 'custom'>('icf25')
   const [carromBoardTarget,setCarromBoardTarget] = useState(25)
   const [carromQueenValue, setCarromQueenValue]  = useState(3)
@@ -267,25 +262,11 @@ export function NewEventForm({ cid, createAction }: Props) {
   const { setLoading } = useLoading()
   const formRef = useRef<HTMLFormElement>(null)
 
-  // Formats whose entrants can be doubles pairs (a `players` row with
-  // partner_name set) rather than individuals. Carrom supports it on every
-  // singles format it offers; table tennis only on the two formats the pair
-  // structure was explicitly requested for — Knockout and Round Robin +
-  // Knockout. (Trivial to extend to pure_round_robin/double_elimination
-  // later; the underlying players/standings/bracket code is format-agnostic.)
-  const DOUBLES_FORMATS: Partial<Record<SportType, FormatType[]>> = {
-    carrom:       ['single_knockout', 'pure_round_robin', 'double_elimination', 'multi_rr_to_knockout'],
-    table_tennis: ['single_knockout', 'multi_rr_to_knockout'],
-  }
-  const doublesSupported = (s: SportType | null, f: FormatType | null) =>
-    !!s && !!f && (DOUBLES_FORMATS[s]?.includes(f) ?? false)
-
   const handleSelectFormat = (value: FormatType, forSport?: SportType | null) => {
     setFormatTypeState(value)
-    const activeSport = forSport ?? sport
-    if (!doublesSupported(activeSport, value)) setIsDoubles(false)
     if (!nameEdited) {
       const opt = FORMAT_OPTIONS.find(o => o.value === value)
+      const activeSport = forSport ?? sport
       if (opt && activeSport) {
         const { defaultName } = displayFormat(opt, activeSport)
         setName(`${SPORT_LABEL[activeSport]} ${defaultName} ${getDateSuffix()}`)
@@ -306,9 +287,6 @@ export function NewEventForm({ cid, createAction }: Props) {
       const fallback = FORMAT_OPTIONS.find(o => o.category === nextTab && o.sports.includes(value))
         ?? FORMAT_OPTIONS.find(o => o.sports.includes(value))
       if (fallback) handleSelectFormat(fallback.value, value)
-      else if (!doublesSupported(value, formatType)) setIsDoubles(false)
-    } else if (!doublesSupported(value, formatType)) {
-      setIsDoubles(false)
     }
   }
 
@@ -337,7 +315,6 @@ export function NewEventForm({ cid, createAction }: Props) {
   const singlesOpts = sport ? FORMAT_OPTIONS.filter(o => o.category === 'singles' && o.sports.includes(sport)) : []
   const teamsOpts   = sport ? FORMAT_OPTIONS.filter(o => o.category === 'teams' && o.sports.includes(sport)) : []
   const listOpts    = activeTab === 'singles' ? singlesOpts : teamsOpts
-  const showDoublesToggle = doublesSupported(sport, formatType)
 
   return (
     <form ref={formRef} onSubmit={handleSubmit}>
@@ -345,11 +322,9 @@ export function NewEventForm({ cid, createAction }: Props) {
       <input type="hidden" name="format_type" value={formatType ?? ''} />
       <input type="hidden" name="sport_type"  value={sport ?? ''} />
       <input type="hidden" name="format"      value={sport === 'badminton' ? 'bo3' : sport === 'chess' || sport === 'carrom' ? 'bo1' : 'bo5'} />
-      {showDoublesToggle && (
-        <input type="hidden" name="is_doubles" value={isDoubles ? 'true' : 'false'} />
-      )}
       {sport === 'carrom' && (
         <>
+          <input type="hidden" name="is_doubles" value={isDoubles ? 'true' : 'false'} />
           <input type="hidden" name="carrom_board_target" value={carromBoardTarget} />
           <input type="hidden" name="carrom_queen_value" value={carromQueenValue} />
           <input type="hidden" name="carrom_max_boards" value={carromMaxBoards} />
@@ -546,13 +521,8 @@ export function NewEventForm({ cid, createAction }: Props) {
               />
             </div>
 
-            {/* Doubles entrants toggle — carrom (all singles formats) and
-                table tennis (Knockout / Round Robin + Knockout only). A
-                doubles entrant is a `players` row with partner_name set,
-                running through the exact same bracket/RR/standings code as
-                a singles entrant; this is unrelated to the team_* Corbillon/
-                Swaythling cup formats, which are separate multi-rubber ties. */}
-            {showDoublesToggle && (
+            {/* Carrom-only: singles/doubles + board scoring config */}
+            {sport === 'carrom' && (
               <div className="flex flex-col gap-4 rounded-xl border-2 border-dashed border-border p-4">
                 <div className="flex flex-col gap-1.5">
                   <p className="text-xs font-semibold text-muted-foreground">Entrants</p>
@@ -574,12 +544,7 @@ export function NewEventForm({ cid, createAction }: Props) {
                     </p>
                   )}
                 </div>
-              </div>
-            )}
 
-            {/* Carrom-only board scoring config */}
-            {sport === 'carrom' && (
-              <div className="flex flex-col gap-4 rounded-xl border-2 border-dashed border-border p-4">
                 <div className="flex flex-col gap-1.5">
                   <p className="text-xs font-semibold text-muted-foreground">Board scoring</p>
                   <div className="flex items-center gap-2">
